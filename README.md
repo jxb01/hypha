@@ -3,78 +3,86 @@
 [![CI](https://github.com/jxb01/hypha/actions/workflows/ci.yml/badge.svg)](https://github.com/jxb01/hypha/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 一个跑在 GPU 上的字节码运行时：代码常驻显存，改一行热更新，CUDA 与 Vulkan 共用同一份字节码。
+**English** · [中文](README.zh-CN.md)
 
-Hypha 把「怎么跑」和「跑什么」彻底分开：编译器产出一段 32 位定长字节码，运行时把它上传进显存，
-GPU 上要么直接解释执行，要么即时编译成机器码。**换代码不需要重启、不需要重新上传数据、不掉帧。**
+> A bytecode runtime that lives on the GPU: kernels hot-reload in a running frame,
+> one bytecode runs on CUDA and Vulkan, and every backend produces bit-identical results.
 
----
-
-## 为什么做这个
-
-现在的 GPU 编程有三个痛点：
-
-1. **热更新很难**：改一个 shader 要重编译、重建管线，游戏里通常停一整帧
-2. **跨平台不通用**：CUDA / Vulkan / Metal / D3D12 各写一遍，语义还各不相同
-3. **解释执行不可用**：现有 GPU 解释器在宽并发下性能太差，只能做玩具
-
-Hypha 的答案是：**字节码当契约**。语义由 CPU 参考实现钉死，每个后端只需让同一份字节码给出同一个答案。
+Hypha separates *how* to run from *what* to run. The compiler emits a 32-bit fixed-width
+bytecode; the runtime uploads it to VRAM and either interprets it on the GPU or JIT-compiles
+it to native code. **Swapping code does not restart anything, does not re-upload data, and
+does not drop a frame.**
 
 ---
 
-## 快速开始
+## Why this exists
+
+GPU programming has three recurring pains:
+
+1. **Hot reload is hard.** Editing one shader means recompiling, rebuilding the pipeline, and
+   usually hitching for a whole frame.
+2. **Nothing is portable.** CUDA, Vulkan, Metal and D3D12 each need their own implementation,
+   and their semantics quietly differ.
+3. **Interpretation is a toy.** Existing GPU interpreters are too slow at real occupancy.
+
+Hypha's answer is to make **the bytecode the contract**. A CPU reference implementation pins
+down the semantics; every backend only has to make the same bytecode produce the same answer.
+
+---
+
+## Quick start
 
 ```bash
 cargo build --release
 
-# 看一下一个程序编译成什么
+# See what a program compiles to
 cargo run -q -p hypha-cli -- check examples/particles.hy
 
-# 跑一次，看结果
-cargo run -q -p hypha-cli -- run examples/counter.hy --lanes 256 --arena 1024 --dump 4
-
-# 开一个窗口，粒子在跑；此时改 examples/particles.hy 并保存 -> 立刻生效
+# A live window. Edit examples/particles.hy and save while it runs -> it changes immediately.
 cargo run -q --release -p hypha-cli -- window examples/particles.hy \
           --lanes 4000 --arg dt=0.016 --arg g=0.6
 
-# 不开窗口，只在终端看帧率和数据；此时改 examples/counter.hy 并保存 -> 立刻生效
+# Headless: watch an FPS counter, hot-reload it by saving the file
 cargo run -q -p hypha-cli -- watch examples/counter.hy --lanes 256 --seconds 9
 
-# 数据从文件进、结果写到文件（--in 的文件需要自己准备，格式是原始 f32 数组）
+# File in, file out
 cargo run -q -p hypha-cli -- run examples/scale.hy \
-          --lanes 16 --arena 256 --in demo/in.bin --save demo/out.bin --dump 4
+          --lanes 16 --arena 256 --in in.bin --save out.bin --dump 4
 ```
+
+No GPU needed to build or test: GPU tests skip themselves, and the CUDA backend reports
+`no GPU` at runtime instead of failing to link.
 
 ---
 
-## 架构
+## Architecture
 
 ```
-.hy 源码
-   │  lexer / parser / codegen（前端，纯 Rust）
-   ▼
-字节码（32 位定长，64 条指令）
-   │  验证器：结构化控制流、寄存器边界、效果检查、无递归
-   ▼
-┌──────────────┬──────────────────┬────────────────────┐
-│ CPU 参考解释器 │ CUDA   T0 / T1    │ Vulkan T0 / T1      │
-│ 语义基准       │ 解释 / NVRTC 编译 │ 解释 / naga 编译     │
-└──────────────┴──────────────────┴────────────────────┘
-   │                    │                   │
-   └────────────────────┴───────────────────┘
-                        ▼
-                    arena（显存 ↔ 内存）
+.hy source
+   |  lexer / parser / codegen (front end, pure Rust)
+   v
+bytecode (32-bit fixed width, 64 opcodes)
+   |  verifier: structured control flow, register bounds, effect checks, no recursion
+   v
++--------------+------------------+--------------------+
+| CPU ref interp| CUDA  T0 / T1     | Vulkan T0 / T1      |
+| semantic base | interpret / NVRTC | interpret / naga    |
++--------------+------------------+--------------------+
+   |                 |                   |
+   +-----------------+-------------------+
+                     v
+              arena (VRAM <-> RAM)
 ```
 
-三条不变量：
+Three invariants:
 
-* **同一份字节码，三个后端逐位一致**（返回值、陷阱码、整个 arena）
-* **热更新 = 换指针**：旧版本在最后一个 in-flight 派发结束后才回收
-* **能力表是接口的一部分**：后端能做什么写在 `Caps` 里，调用方查得到
+* **One bytecode, three backends, bit-identical results** (return values, trap codes, whole arena).
+* **Hot reload is a pointer swap.** The old version is reclaimed only after its last in-flight dispatch.
+* **Capabilities are part of the interface.** What a backend can do is declared in `Caps`, not in prose.
 
 ---
 
-## 语言一览
+## The language today
 
 ```rust
 type Particle = { px: f32, py: f32, vx: f32, vy: f32 }
@@ -87,8 +95,8 @@ kernel step(p: buf<Particle>, n: i32, dt: f32, g: f32) {
   var i = lane_id();
   if i >= n { return; }
 
-  var q = p[i];            // 局部结构体变量
-  assert(q.py >= 0.0);     // 失败即 trap 7
+  var q = p[i];            // local struct value
+  assert(q.py >= 0.0);     // traps with code 7
 
   q.vy = drag(q.vy) + g * dt;
   q.px = q.px + q.vx * dt;
@@ -101,101 +109,118 @@ kernel step(p: buf<Particle>, n: i32, dt: f32, g: f32) {
 }
 ```
 
-支持：`i32` / `f32`、结构体、`buf<T>` 缓冲区、多个 kernel、函数（内联）、`var/if/while/return`、
-`assert`、`print`、以及跨 lane 的 `ballot` / `compact` / `scan`。
+Supported: `i32` / `f32`, structs, `buf<T>` buffers, multiple kernels, functions (inlined),
+`var` / `if` / `while` / `return`, `assert`, `print`, and the cross-lane `ballot` / `compact` / `scan`.
 
 ---
 
-## 实测数字
+## Measured numbers
 
-| 项目 | 数值 | 环境 |
+| Metric | Value | Where |
 |---|---|---|
-| 粒子 kernel 编译后 | **25 条字节码** | — |
-| 计数器 kernel 模块 | **116 字节** | — |
-| CUDA T0 → T1 加速 | **14–19×** | desktop |
-| CUDA T0 → T1 加速 | **26.7×** | Adreno 810 |
-| CUDA 批处理 | **10.4 µs/launch**（25.5×） | RTX 5060 |
-| Vulkan 批处理 | **17 µs/launch** | RTX 5060 |
-| 10 000 粒子 | **96 000 fps** | CUDA 批处理 |
-| 热更新最坏帧 | **0.399 ms**（CUDA）/ 2.02 ms（Vulkan） | 编译在后台线程 |
-| 窗口模式 | **80 fps，10.6 ms/帧** | 4000 粒子，含 CPU 光栅化 |
+| Particle kernel, compiled | **25 bytecode words** | - |
+| Counter kernel module | **116 bytes** | - |
+| CUDA T0 -> T1 speedup | **14-19x** | desktop |
+| CUDA T0 -> T1 speedup | **26.7x** | Adreno 810 phone |
+| CUDA batched dispatch | **10.4 us/launch** (25.5x) | RTX 5060 |
+| Vulkan batched dispatch | **17 us/launch** | RTX 5060 |
+| 10 000 particles | **96 000 fps** | CUDA, batched |
+| Hot-reload worst frame | **0.399 ms** (CUDA) / 2.02 ms (Vulkan) | compile on a worker thread |
+| Live window | **80 fps, 10.6 ms/frame** | 4000 particles, incl. CPU rasterisation |
 
 ---
 
-## 已验证的硬件
+## Verified on
 
-| 平台 | 实现 | 结果 |
+| Platform | Implementation | Result |
 |---|---|---|
-| CPU | 顺序解释器 + 锁步 SIMT oracle | 语义基准 |
-| NVIDIA RTX 5060 | CUDA + Vulkan | 全部通过 |
-| Intel UHD 770 | Vulkan | 全部通过（子组 8/16/32） |
-| WSL / lavapipe | Vulkan（纯 CPU，无 GPU） | 测试通过 |
-| Android 模拟器 | Vulkan（gfxstream） | 基准通过 |
-| **vivo V2456A / Adreno 810** | Vulkan 1.3.284 | T1 26.7×，跨 lane 全过（**硬件子组 64**） |
+| CPU | sequential interpreter + lockstep SIMT oracle | semantic baseline |
+| NVIDIA RTX 5060 | CUDA + Vulkan | everything passes |
+| Intel UHD 770 | Vulkan | everything passes (subgroups 8/16/32) |
+| WSL / lavapipe | Vulkan (pure CPU, no GPU) | tests pass |
+| Android emulator | Vulkan (gfxstream) | benchmarks pass |
+| **vivo V2456A / Adreno 810** | Vulkan 1.3.284 | T1 26.7x, cross-lane all pass (**hardware subgroup 64**) |
 
-跨 lane 的单元固定为 32 条 lane，**与硬件子组宽度无关**——在 Adreno 810（子组 64）上验证过，
-这一条是设计时最担心的假设，现在有真机证据。
-
----
-
-## 现在能做什么 / 不能做什么
-
-**能：**
-
-* 写 kernel 处理缓冲区，在 CPU / CUDA / Vulkan 上跑出逐位一致的结果
-* 改一行代码热更新，正在跑的程序立刻换行为（窗口里也生效）
-* 数据从文件进、结果写文件；`print` 打印到终端
-* 用 Python（或其他任何语言）直接生成字节码，不经过 Hypha 源码
-
-**不能：**
-
-* 没有 `for`、没有数组、没有字符串、没有模块、没有标准库、没有包管理
-* `print` 只支持整数；Vulkan 后端还没实现 `print`
-* 函数不能提前 `return`、不能递归
-* Vulkan T1 不支持跨 lane（会明确报错）；CUDA T1 不做发散检测
-* Android 只能 `adb push` 部署，没有 APK
+Cross-lane units are fixed at 32 lanes, **independent of the hardware subgroup width**.
+That was the riskiest design assumption; it now has real-device evidence on hardware whose
+subgroups are 64 wide.
 
 ---
 
-## 项目结构
+## What works / what does not
+
+**Works:**
+
+* Write kernels over buffers, run them on CPU / CUDA / Vulkan with bit-identical results
+* Hot-reload a running program by saving the file (also inside the live window)
+* File in, file out; `print` to the terminal
+* Emit bytecode from Python (or any language) without touching Hypha source
+
+**Does not work yet:**
+
+* No `for`, arrays, strings, modules, standard library or package manager
+* `print` only takes integers; the Vulkan backend does not implement it yet
+* No early `return` from functions, no recursion
+* Vulkan T1 rejects cross-lane ops (explicit error); CUDA T1 does not detect divergence
+* Android deployment is `adb push` only, there is no APK
+
+---
+
+## Layout
 
 ```
 crates/
-  hypha-core/     ISA、验证器、CPU 解释器、锁步 oracle、代码槽、后端接口
-  hypha-lang/     前端：lexer / parser / 类型 / 代码生成（函数内联、结构体降糖）
-  hypha-cuda/     CUDA 后端：T0 解释器（两个 kernel）+ T1 代码生成 + NVRTC
-  hypha-vk/       Vulkan 后端：T0 解释器（两个变体）+ T1 WGSL 代码生成 + naga
-  hypha-capi/     C ABI（给其他语言嵌入用）
-  hypha-cli/      hypha 命令行：check / build / run / watch / window
-python/           Python 字节码发射器（验证「任何语言都能发字节码」）
-docs/             协议、语言、IR、优化器、嵌入、可移植性、跨 lane、特化
-examples/         可运行的 .hy 程序
+  hypha-core/     ISA, verifier, CPU interpreter, lockstep oracle, code slots, backend trait
+  hypha-lang/     front end: lexer / parser / types / codegen (function inlining, struct lowering)
+  hypha-cuda/     CUDA backend: T0 interpreter (two kernels) + T1 codegen + NVRTC
+  hypha-vk/       Vulkan backend: T0 interpreter (two variants) + T1 WGSL codegen + naga
+  hypha-capi/     C ABI (embedding from other languages)
+  hypha-cli/      hypha command line: check / build / run / watch / window
+python/           Python bytecode emitter (proof that any language can emit bytecode)
+docs/             protocol, language, IR, optimizer, embedding, portability, cross-lane, specialization
+examples/         runnable .hy programs
 ```
 
 ---
 
-## 文档
+## Docs
 
-| 文档 | 内容 |
+| Document | Contents |
 |---|---|
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | 运行时协议：代码槽、派发、回退、验证（含 R1.8） |
-| [docs/LANGUAGE.md](docs/LANGUAGE.md) | 语言语义：lane / group / grid、效果、热更新 epoch |
-| [docs/IR.md](docs/IR.md) | 32 位指令格式、64 条指令、验证器不变量 |
-| [docs/OPTIMIZER.md](docs/OPTIMIZER.md) | 分层（T0/T0.5/T1/T2）、阈值、负结果记录 |
-| [docs/CROSSLANE.md](docs/CROSSLANE.md) | 跨 lane 语义：单元定义、发散陷阱、三后端实现 |
-| [docs/SPECIALIZATION.md](docs/SPECIALIZATION.md) | 通用 vs 特异化：什么情况下允许分平台实现 |
-| [docs/PORTABILITY.md](docs/PORTABILITY.md) | 平台矩阵、能力表 |
-| [docs/VULKAN.md](docs/VULKAN.md) | Vulkan 后端实现记录（含真机数据） |
-| [docs/EMBEDDING.md](docs/EMBEDDING.md) | C ABI 与 Python 嵌入示例 |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | code slots, dispatch, fallback, verification (incl. R1.8) |
+| [docs/LANGUAGE.md](docs/LANGUAGE.md) | lane / group / grid semantics, effects, hot-reload epochs |
+| [docs/IR.md](docs/IR.md) | 32-bit instruction format, 64 opcodes, verifier invariants |
+| [docs/OPTIMIZER.md](docs/OPTIMIZER.md) | tiers (T0/T0.5/T1/T2), thresholds, recorded negative results |
+| [docs/CROSSLANE.md](docs/CROSSLANE.md) | cross-lane semantics: unit, divergence trap, per-backend implementation |
+| [docs/SPECIALIZATION.md](docs/SPECIALIZATION.md) | general vs. specialised: when platform-specific code is allowed |
+| [docs/PORTABILITY.md](docs/PORTABILITY.md) | platform matrix, capability table |
+| [docs/VULKAN.md](docs/VULKAN.md) | Vulkan backend notes (incl. real-device data) |
+| [docs/EMBEDDING.md](docs/EMBEDDING.md) | C ABI and Python embedding example |
 
 ---
 
-## 状态
+## Status
 
-**84 项测试**，三个后端、六种硬件实现（CPU / NVIDIA CUDA / NVIDIA Vulkan / Intel Vulkan / llvmpipe / Adreno）。
+**84 tests**, three backends, six hardware implementations (CPU / NVIDIA CUDA / NVIDIA Vulkan /
+Intel Vulkan / llvmpipe / Adreno).
 
-后端已接近完成；语言还是「能写 kernel 的 DSL」，离「能写程序」差 IO、标准库、打包。
+The runtime is close to done. The language is still a kernel DSL: it cannot yet express a whole
+program (no host-side code, no standard library, no packaging).
 
+```bash
+cargo test          # 84 tests
 ```
-cargo test          # 84 项
-```
+
+---
+
+## 中文简介
+
+Hypha 是一个**跑在 GPU 上的字节码运行时**：代码常驻显存、改一行热更新不掉帧、
+同一份字节码在 CUDA 与 Vulkan 上给出逐位一致的结果。
+
+完整中文文档见 [README.zh-CN.md](README.zh-CN.md)：
+
+* 已用六种硬件验证（含真机 Adreno 810，跨 lane 在子组宽度 64 的硬件上仍按 32 单元工作）
+* 后端接近完成；语言还是「能写 kernel 的 DSL」，离「能写程序」差宿主语言、标准库、打包
+
+协议、IR、跨 lane、特化等设计文档都在 [docs/](docs/)。
