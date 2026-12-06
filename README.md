@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jxb01/hypha/actions/workflows/ci.yml/badge.svg)](https://github.com/jxb01/hypha/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Powered by DeepSeek](https://img.shields.io/badge/powered%20by-DeepSeek-4D6BFE)](https://www.deepseek.com)
 
 **English** · [中文](README.zh-CN.md)
 
@@ -218,7 +219,9 @@ plain Python reference in both modes:
 | 100 steps per dispatch | 53 785 | **220 M** |
 
 
-### Neural translation, with a compile gate
+### Neural translation with DeepSeek, and a compile gate
+
+The translator below is powered by [DeepSeek](https://www.deepseek.com) (`deepseek-chat`).
 
 `python/translate.py` asks DeepSeek to rewrite kernels into Hypha, then refuses anything that
 does not compile and run:
@@ -249,7 +252,8 @@ def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
 ```
 
 The API key is never committed: it comes from `DEEPSEEK_API_KEY` or a gitignored
-`.deepseek_key` file.
+`.deepseek_key` file. Any OpenAI-compatible endpoint can be swapped in, but DeepSeek is the
+default and the configuration this project is developed and measured against.
 
 
 The gate checks math, not just syntax. `python/difftest.py` generates random inputs, runs the

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jxb01/hypha/actions/workflows/ci.yml/badge.svg)](https://github.com/jxb01/hypha/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Powered by DeepSeek](https://img.shields.io/badge/powered%20by-DeepSeek-4D6BFE)](https://www.deepseek.com)
 
 [English](README.md) · **中文**
 
@@ -206,7 +207,9 @@ rt.run_pipeline(mod, arena, steps=100, plan=plan)
 | 每次派发 100 步 | 53 785 | **220 M** |
 
 
-### 神经网络翻译 + 编译门禁
+### 由 DeepSeek 驱动的神经网络翻译 + 编译门禁
+
+下面的转译器由 [DeepSeek](https://www.deepseek.com)（`deepseek-chat`）驱动。
 
 `python/translate.py` 让 DeepSeek 把内核改写成 Hypha，然后**拒绝任何编译不过或跑不起来的输出**：
 
@@ -234,7 +237,8 @@ def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
     y[i] = a * x[i] + y[i]
 ```
 
-API key 不进仓库：从 `DEEPSEEK_API_KEY` 或未跟踪的 `.deepseek_key` 读取。
+API key 不进仓库：从 `DEEPSEEK_API_KEY` 或未跟踪的 `.deepseek_key` 读取。也可以换成任何 OpenAI 兼容接口，
+但 DeepSeek 是默认值，也是本项目开发和实测所用的配置。
 
 
 门禁验证的是**数学**，不只是语法。`python/difftest.py` 生成随机输入，跑原函数和翻译后的内核，

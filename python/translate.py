@@ -1,5 +1,8 @@
 """Neural translator: source code -> Hypha kernels, with a compile/run gate.
 
+Powered by DeepSeek (https://www.deepseek.com). The default endpoint and model are
+DeepSeek's; any OpenAI-compatible service can be substituted.
+
 The model is the replaceable part. What matters is the loop:
 
     source --(model)--> hypha --(compile)--> bytecode --(run)--> ok?
