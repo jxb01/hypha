@@ -1,0 +1,11 @@
+[package]
+name = "hypha-vk"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jxb01/hypha"
+edition = "2021"
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["loaded", "debug"] }
+naga = { version = "31", features = ["wgsl-in", "spv-out"] }
+hypha-core = { path = "../hypha-core" }

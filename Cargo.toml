@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/hypha-core", "crates/hypha-capi", "crates/hypha-cuda", "crates/hypha-lang", "crates/hypha-vk", "crates/hypha-cli"]
+resolver = "2"
+
+[profile.release]
+debug = true

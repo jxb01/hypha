@@ -1,0 +1,17 @@
+[package]
+name = "hypha-cuda"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jxb01/hypha"
+edition = "2021"
+build = "build.rs"
+
+[lib]
+name = "hypha_cuda"
+path = "src/lib.rs"
+
+[dependencies]
+hypha-core = { path = "../hypha-core" }
+
+[dev-dependencies]
+hypha-vk = { path = "../hypha-vk" }

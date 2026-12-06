@@ -1,0 +1,10 @@
+[package]
+name = "hypha-core"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jxb01/hypha"
+edition = "2021"
+
+[lib]
+name = "hypha_core"
+path = "src/lib.rs"

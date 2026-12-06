@@ -1,0 +1,17 @@
+[package]
+name = "hypha-lang"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jxb01/hypha"
+edition = "2021"
+
+[lib]
+name = "hypha_lang"
+path = "src/lib.rs"
+
+[dependencies]
+hypha-core = { path = "../hypha-core" }
+
+[dev-dependencies]
+hypha-cuda = { path = "../hypha-cuda" }
+hypha-vk = { path = "../hypha-vk" }

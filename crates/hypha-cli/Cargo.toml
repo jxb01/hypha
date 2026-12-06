@@ -1,0 +1,19 @@
+[package]
+name = "hypha-cli"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/jxb01/hypha"
+edition = "2021"
+
+[[bin]]
+name = "hypha"
+path = "src/main.rs"
+
+[dependencies]
+hypha-core = { path = "../hypha-core" }
+hypha-lang = { path = "../hypha-lang" }
+hypha-cuda = { path = "../hypha-cuda" }
+hypha-vk = { path = "../hypha-vk" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

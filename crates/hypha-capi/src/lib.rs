@@ -1,0 +1,179 @@
+//! C ABI. The only surface any host language is allowed to see.
+//! Rules: every struct starts with a size field, every function returns an int
+//! code, no Rust types cross the boundary.
+
+use std::ffi::{c_char, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::slice;
+
+use hypha_core::{verify, Config, Verified};
+
+pub const HY_OK: i32 = 0;
+pub const HY_E_ARG: i32 = -1;
+pub const HY_E_VERIFY: i32 = -2;
+pub const HY_E_TRAP: i32 = -3;
+pub const HY_E_PANIC: i32 = -4;
+
+#[repr(C)]
+pub struct HyConfig {
+    pub size: u32,
+    pub arena_bytes: u32,
+    pub lanes: u32,
+    pub groups: u32,
+    pub group_size: u32,
+    pub step_limit: u64,
+}
+
+#[repr(C)]
+pub struct HyRuntime {
+    cfg: Config,
+    error: Option<CString>,
+}
+
+#[repr(C)]
+pub struct HyModule {
+    verified: Verified,
+}
+
+#[repr(C)]
+pub struct HyResult {
+    pub size: u32,
+    pub total_instrs: u64,
+    pub traps: u32,
+    pub ret0: u32,
+    pub log_len: u32,
+}
+
+fn set_err(rt: &mut HyRuntime, code: i32, msg: &str) -> i32 {
+    rt.error = CString::new(msg).ok();
+    code
+}
+
+#[no_mangle]
+pub extern "C" fn hy_version() -> u32 {
+    1 << 16
+}
+
+#[no_mangle]
+pub extern "C" fn hy_create(cfg: *const HyConfig) -> *mut HyRuntime {
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let mut c = Config::default();
+        if !cfg.is_null() {
+            let c0 = unsafe { &*cfg };
+            if c0.size as usize >= std::mem::size_of::<HyConfig>() {
+                c.lanes = c0.lanes.max(1);
+                c.groups = c0.groups.max(1);
+                c.group_size = if c0.group_size == 0 { 256 } else { c0.group_size };
+                c.step_limit = if c0.step_limit == 0 { 10_000_000 } else { c0.step_limit };
+            }
+        }
+        Box::into_raw(Box::new(HyRuntime { cfg: c, error: None }))
+    }));
+    r.unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn hy_destroy(rt: *mut HyRuntime) {
+    if rt.is_null() { return; }
+    unsafe { drop(Box::from_raw(rt)); }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_load(rt: *mut HyRuntime, bytes: *const u8, len: usize) -> *mut HyModule {
+    if rt.is_null() || (bytes.is_null() && len != 0) { return ptr::null_mut(); }
+    let rt = unsafe { &mut *rt };
+    let data = unsafe { slice::from_raw_parts(bytes, len) };
+    let res = catch_unwind(AssertUnwindSafe(|| verify(data, 0)));
+    match res {
+        Ok(Ok(v)) => Box::into_raw(Box::new(HyModule { verified: v })),
+        Ok(Err(e)) => { set_err(rt, HY_E_VERIFY, &format!("{e} (code {})", e.code())); ptr::null_mut() }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside verifier"); ptr::null_mut() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_unload(m: *mut HyModule) {
+    if m.is_null() { return; }
+    unsafe { drop(Box::from_raw(m)); }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_launch(
+    rt: *mut HyRuntime,
+    m: *mut HyModule,
+    func: u32,
+    arena: *mut u8,
+    arena_len: usize,
+) -> *mut HyResult {
+    if rt.is_null() || m.is_null() || (arena.is_null() && arena_len != 0) { return ptr::null_mut(); }
+    let rt = unsafe { &mut *rt };
+    let m = unsafe { &*m };
+    let cfg = rt.cfg;
+    let buf = unsafe { slice::from_raw_parts_mut(arena, arena_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| hypha_core::run(&m.verified, func as usize, &cfg, buf)));
+    match res {
+        Ok(r) => {
+            let traps = r.lanes.iter().filter(|l| l.trap.is_some()).count() as u32;
+            let ret0 = r.lanes.first().map(|l| l.ret).unwrap_or(0);
+            Box::into_raw(Box::new(HyResult {
+                size: std::mem::size_of::<HyResult>() as u32,
+                total_instrs: r.total_instrs,
+                traps,
+                ret0,
+                log_len: r.log.len() as u32,
+            }))
+        }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside interpreter"); ptr::null_mut() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_result_free(r: *mut HyResult) {
+    if r.is_null() { return; }
+    unsafe { drop(Box::from_raw(r)); }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_last_error(rt: *const HyRuntime) -> *const c_char {
+    if rt.is_null() { return ptr::null(); }
+    match unsafe { &*rt }.error {
+        Some(ref c) => c.as_ptr(),
+        None => ptr::null(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_run_once(
+    bytes: *const u8,
+    len: usize,
+    func: u32,
+    lanes: u32,
+    arena: *mut u8,
+    arena_len: usize,
+    out_instrs: *mut u64,
+) -> i32 {
+    let cfg = HyConfig {
+        size: std::mem::size_of::<HyConfig>() as u32,
+        arena_bytes: arena_len as u32,
+        lanes,
+        groups: 1,
+        group_size: 256,
+        step_limit: 10_000_000,
+    };
+    let rt = hy_create(&cfg);
+    if rt.is_null() { return HY_E_PANIC; }
+    let m = hy_load(rt, bytes, len);
+    if m.is_null() { hy_destroy(rt); return HY_E_VERIFY; }
+    let r = hy_launch(rt, m, func, arena, arena_len);
+    let code = if r.is_null() {
+        HY_E_TRAP
+    } else {
+        unsafe { *out_instrs = (*r).total_instrs; }
+        hy_result_free(r);
+        HY_OK
+    };
+    hy_unload(m);
+    hy_destroy(rt);
+    code
+}
