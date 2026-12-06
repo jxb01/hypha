@@ -274,6 +274,23 @@ a struct the harness could not compare. The contract it enforces:
 
 CUDA C has no executable reference, so those files pass the compile gate only.
 
+
+#### Configuration
+
+Defaults point at DeepSeek; any OpenAI-compatible endpoint works:
+
+```bash
+# key: --key, or DEEPSEEK_API_KEY / HYPHA_API_KEY / OPENAI_API_KEY, or .deepseek_key
+python python/translate.py examples/to_translate.py --key sk-...
+
+# endpoint: DeepSeek by default, override for OpenAI / Ollama / vLLM
+python python/translate.py examples/to_translate.py \
+    --api-url https://api.openai.com/v1 --model gpt-4o-mini
+```
+
+See `python/translate.env.example`. Missing keys are never committed: `.deepseek_key` is
+gitignored, and the script prints only a masked key.
+
 ---
 
 ## Measured numbers

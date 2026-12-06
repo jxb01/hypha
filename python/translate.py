@@ -25,8 +25,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import hypha_py  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-API_URL = "https://api.deepseek.com/chat/completions"
-MODEL = "deepseek-chat"
+# Defaults: DeepSeek. Anything OpenAI-compatible works (OpenAI, Ollama, vLLM,
+# LM Studio, ...) by setting --api-url / HYPHA_API_URL.
+DEFAULT_API = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-chat"
 TICK = "`"
 
 SYSTEM = """You translate code into Hypha, a tiny SPMD GPU kernel language.
@@ -97,7 +99,42 @@ SOURCE:
 """
 
 
-def load_key():
+def resolve_url(flag):
+    """Base URL -> full chat-completions endpoint."""
+    url = flag or os.environ.get("HYPHA_API_URL") or os.environ.get("OPENAI_BASE_URL") or DEFAULT_API
+    url = url.strip().rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = url + "/chat/completions"
+    return url
+
+
+def resolve_model(flag):
+    return flag or os.environ.get("HYPHA_MODEL") or os.environ.get("OPENAI_MODEL") or DEFAULT_MODEL
+
+
+def load_key(flag=None):
+    if flag:
+        return flag.strip()
+    for var in ("DEEPSEEK_API_KEY", "HYPHA_API_KEY", "OPENAI_API_KEY"):
+        v = os.environ.get(var)
+        if v:
+            return v.strip()
+    for p in (ROOT / ".deepseek_key", pathlib.Path.home() / ".deepseek_key"):
+        if p.exists():
+            return p.read_text(encoding="utf-8").strip()
+    if sys.stdin.isatty():
+        try:
+            import getpass
+            v = getpass.getpass("API key (DeepSeek or any OpenAI-compatible endpoint): ").strip()
+            if v:
+                return v
+        except (KeyboardInterrupt, EOFError):
+            pass
+    raise SystemExit(
+        "no API key: pass --key, set DEEPSEEK_API_KEY (or HYPHA_API_KEY / OPENAI_API_KEY), "
+        "or create .deepseek_key"
+    )
+
     key = os.environ.get("DEEPSEEK_API_KEY")
     if key:
         return key.strip()
@@ -107,15 +144,15 @@ def load_key():
     raise SystemExit("no API key: set DEEPSEEK_API_KEY or create .deepseek_key")
 
 
-def ask(key, messages, temperature=0.2):
+def ask(key, messages, url, model, temperature=0.2):
     body = json.dumps({
-        "model": MODEL,
+        "model": model,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": 2000,
     }).encode()
     req = urllib.request.Request(
-        API_URL,
+        url,
         data=body,
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
     )
@@ -123,7 +160,9 @@ def ask(key, messages, temperature=0.2):
         with urllib.request.urlopen(req, timeout=180) as r:
             data = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        raise SystemExit("deepseek HTTP %d: %s" % (e.code, e.read().decode(errors="replace")[:300]))
+        raise SystemExit("HTTP %d from %s: %s" % (e.code, url, e.read().decode(errors="replace")[:300]))
+    except urllib.error.URLError as e:
+        raise SystemExit("cannot reach %s: %s" % (url, e.reason))
     return data["choices"][0]["message"]["content"]
 
 
@@ -155,14 +194,14 @@ def run_once(blob, lanes=64):
     return True
 
 
-def translate(src, lang, key, rounds, check_math=True):
+def translate(src, lang, key, rounds, check_math=True, url=None, model=None):
     messages = [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": USER.format(lang=lang, src=src)},
     ]
     history = []
     for attempt in range(1, rounds + 1):
-        reply = ask(key, messages)
+        reply = ask(key, messages, url, model)
         code = strip_fences(reply)
         blob, names, err = compile_or_error(code)
         if blob:
@@ -199,14 +238,14 @@ def translate(src, lang, key, rounds, check_math=True):
     return None, history
 
 
-def batch(folder, pattern, lang, rounds, check_math=True):
-    key = load_key()
+def batch(folder, pattern, lang, rounds, check_math=True, key=None, url=None, model=None):
+    key = load_key(key)
     files = [f for f in sorted(folder.glob(pattern)) if not f.stem.endswith("_hy")]
     ok, failed, rounds_total = 0, [], 0
     for p in files:
         src = p.read_text(encoding="utf-8")
         print("\n== %s ==" % p.name)
-        code, history = translate(src, lang, key, rounds, check_math)
+        code, history = translate(src, lang, key, rounds, check_math, url, model)
         rounds_total += max(1, len(history) + (1 if code else 0))
         if code is None:
             failed.append(p.name)
@@ -229,13 +268,17 @@ def main():
     ap.add_argument("--from", dest="lang", default="python")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--no-verify", action="store_true", help="skip the differential gate")
+    ap.add_argument("--api-url", help="base URL (default: DeepSeek)")
+    ap.add_argument("--model", help="model id (default: deepseek-chat)")
+    ap.add_argument("--key", help="API key (or use an environment variable / .deepseek_key)")
     ap.add_argument("-o", "--out", help="write the Hypha source here")
     ap.add_argument("--dir", help="translate every matching file in this directory")
     ap.add_argument("--glob", default="*.py")
     args = ap.parse_args()
 
     if args.dir:
-        return batch(pathlib.Path(args.dir), args.glob, args.lang, args.rounds, not args.no_verify)
+        key = load_key(args.key)
+        return batch(pathlib.Path(args.dir), args.glob, args.lang, args.rounds, not args.no_verify, key, resolve_url(args.api_url), resolve_model(args.model))
 
     if args.stdin:
         src = sys.stdin.read()
@@ -247,9 +290,14 @@ def main():
         src = p.read_text(encoding="utf-8")
         name = p.stem
 
-    key = load_key()
-    print("translating %s (%s) with %s" % (name, args.lang, MODEL))
-    code, history = translate(src, args.lang, key, args.rounds, not args.no_verify)
+    key = load_key(args.key)
+    url = resolve_url(args.api_url)
+    model = resolve_model(args.model)
+    print("translating %s (%s)" % (name, args.lang))
+    print("endpoint : %s" % url)
+    print("model    : %s" % model)
+    print("key      : %s...%s" % (key[:4], key[-4:]))
+    code, history = translate(src, args.lang, key, args.rounds, not args.no_verify, url, model)
     if code is None:
         print("FAILED: no attempt compiled")
         return 1

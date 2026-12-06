@@ -259,6 +259,23 @@ round 3: compiled -> 256 bytes, ['integrate', 'spring_force']
 
 CUDA C 没有可执行的参考实现，所以那类文件只过编译门禁。
 
+
+#### 配置
+
+默认指向 DeepSeek；任何 OpenAI 兼容的接口都能用：
+
+```bash
+# key：--key，或 DEEPSEEK_API_KEY / HYPHA_API_KEY / OPENAI_API_KEY，或 .deepseek_key
+python python/translate.py examples/to_translate.py --key sk-...
+
+# 接口：默认 DeepSeek，可换成 OpenAI / Ollama / vLLM
+python python/translate.py examples/to_translate.py \
+    --api-url https://api.openai.com/v1 --model gpt-4o-mini
+```
+
+见 `python/translate.env.example`。key 永不进仓库：`.deepseek_key` 已被 gitignore，
+脚本输出里也只显示掩码后的 key。
+
 ---
 
 ## 实测数字
