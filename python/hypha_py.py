@@ -235,6 +235,7 @@ class Kernel:
                 ast.Mult: hb.FMUL if lt == ("f32",) else hb.MUL,
                 ast.Div: hb.FDIV if lt == ("f32",) else hb.DIV,
                 ast.Mod: None if lt == ("f32",) else hb.MOD,
+                ast.FloorDiv: None if lt == ("f32",) else hb.DIV,
                 ast.BitAnd: None if lt == ("f32",) else hb.AND,
                 ast.BitOr: None if lt == ("f32",) else hb.OR,
                 ast.BitXor: None if lt == ("f32",) else hb.XOR,
@@ -307,6 +308,24 @@ class Kernel:
             self.release(right)
 
     # ---- statements ------------------------------------------------------
+    def _negated(self, node):
+        """while needs the exit condition: IF jumps when the comparison is FALSE."""
+        if not isinstance(node, ast.Compare):
+            raise CompileError("while needs a comparison")
+        flip = {
+            ast.Lt: ast.GtE, ast.LtE: ast.Gt, ast.Gt: ast.LtE,
+            ast.GtE: ast.Lt, ast.Eq: ast.NotEq, ast.NotEq: ast.Eq,
+        }
+        return ast.Compare(
+            left=node.left,
+            ops=[flip[type(node.ops[0])]()],
+            comparators=node.comparators,
+        )
+
+    def _label(self, kind):
+        self.asm._label_seq = getattr(self.asm, "_label_seq", 0) + 1
+        return "%s%d" % (kind, self.asm._label_seq)
+
     def block(self, stmts):
         for s in stmts:
             self.stmt(s)
@@ -328,30 +347,36 @@ class Kernel:
 
         if isinstance(node, ast.If):
             self.cmp(node.test)
-            if_idx = self.emit(hb.fmt_c(hb.IF, 0))
-            self.block(node.body)
             if node.orelse:
-                else_idx = self.emit(hb.fmt_c(hb.ELSE, 0))
+                else_l = self._label("else")
+                end_l = self._label("end")
+                self.asm.if_(else_l)
+                self.block(node.body)
+                self.asm.mark(else_l)
+                self.asm.else_(end_l)
                 self.block(node.orelse)
-                endif = self.emit(hb.fmt_c(hb.ENDIF, 0))
-                self.asm.code[if_idx] = hb.fmt_c(hb.IF, else_idx)
-                self.asm.code[else_idx] = hb.fmt_c(hb.ELSE, endif)
+                self.asm.mark(end_l)
+                self.asm.endif()
             else:
-                endif = self.emit(hb.fmt_c(hb.ENDIF, 0))
-                self.asm.code[if_idx] = hb.fmt_c(hb.IF, endif)
+                end_l = self._label("end")
+                self.asm.if_(end_l)
+                self.block(node.body)
+                self.asm.mark(end_l)
+                self.asm.endif()
             return
 
         if isinstance(node, ast.While):
-            loop_idx = self.emit(hb.fmt_c(hb.LOOP, 0))
-            self.cmp(node.test)
-            if_idx = self.emit(hb.fmt_c(hb.IF, 0))
-            brk = self.emit(hb.fmt_c(hb.BREAK, 0))
-            self.emit(hb.fmt_c(hb.ENDIF, 0))
+            top = self._label("loop")
+            brk_l = self._label("brk")
+            self.asm.loop(top)
+            self.cmp(self._negated(node.test))
+            self.asm.if_(brk_l)
+            self.asm.mark(brk_l)
+            self.asm.brk(top)
+            self.asm.endif()
             self.block(node.body)
-            endloop = self.emit(hb.fmt_c(hb.ENDLOOP, 0))
-            self.asm.code[loop_idx] = hb.fmt_c(hb.LOOP, endloop)
-            self.asm.code[if_idx] = hb.fmt_c(hb.IF, brk)
-            self.asm.code[brk] = hb.fmt_c(hb.BREAK, endloop)
+            self.asm.mark(top)
+            self.asm.endloop(top)
             return
 
         if isinstance(node, ast.Assert):
@@ -368,10 +393,11 @@ class Kernel:
                 comparators=test.comparators,
             )
             self.cmp(flipped)
-            if_idx = self.emit(hb.fmt_c(hb.IF, 0))
+            end_l = self._label("end")
+            self.asm.if_(end_l)
             self.emit(hb.fmt_c(hb.TRAP, 7))
-            endif = self.emit(hb.fmt_c(hb.ENDIF, 0))
-            self.asm.code[if_idx] = hb.fmt_c(hb.IF, endif)
+            self.asm.mark(end_l)
+            self.asm.endif()
             return
 
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
@@ -394,7 +420,7 @@ class Kernel:
                     raise CompileError("assert needs a comparison")
                 flipped = ast.Compare(left=test.left, ops=[negate[type(test.ops[0])]()], comparators=test.comparators)
                 self.cmp(flipped)
-                if_idx = self.emit(hb.fmt_c(hb.IF, 0))
+                self.asm.if_(self._label("end"))
                 self.emit(hb.fmt_c(hb.TRAP, 7))
                 endif = self.emit(hb.fmt_c(hb.ENDIF, 0))
                 self.asm.code[if_idx] = hb.fmt_c(hb.IF, endif)

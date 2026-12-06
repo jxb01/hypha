@@ -10,3 +10,5 @@
 # never commit API keys
 .deepseek_key
 *.key
+__pycache__/
+*.pyc

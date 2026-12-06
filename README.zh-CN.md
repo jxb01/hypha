@@ -276,6 +276,20 @@ python python/translate.py examples/to_translate.py \
 见 `python/translate.env.example`。key 永不进仓库：`.deepseek_key` 已被 gitignore，
 脚本输出里也只显示掩码后的 key。
 
+
+### 策略头放到 GPU 上
+
+`examples/nn_kernels.py` 用 Python 子集写了 matmul / relu / argmax-row 三个内核，全部和 NumPy 对过：
+
+```
+matmul   : 64x128x32, max rel diff 3.06e-07 -> match
+relu     : 256 elements, max diff 0.00e+00 -> match
+argmax   : 64x32, match
+forward  : 4096 envs x (128x32), 3.76 ms/pass, 8.9 GFLOP/s
+```
+
+`python/hypha_arena.py` 按名字布局 arena，内核和宿主不用各自硬编码偏移。
+
 ---
 
 ## 实测数字

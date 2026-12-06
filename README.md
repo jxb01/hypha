@@ -291,6 +291,22 @@ python python/translate.py examples/to_translate.py \
 See `python/translate.env.example`. Missing keys are never committed: `.deepseek_key` is
 gitignored, and the script prints only a masked key.
 
+
+### Policy head on the GPU
+
+`examples/nn_kernels.py` has matmul, relu and argmax-row kernels written in the Python
+subset, verified against NumPy:
+
+```
+matmul   : 64x128x32, max rel diff 3.06e-07 -> match
+relu     : 256 elements, max diff 0.00e+00 -> match
+argmax   : 64x32, match
+forward  : 4096 envs x (128x32), 3.76 ms/pass, 8.9 GFLOP/s
+```
+
+`python/hypha_arena.py` lays the arena out by name, so kernels and host code agree on
+offsets without either side hard-coding numbers.
+
 ---
 
 ## Measured numbers
