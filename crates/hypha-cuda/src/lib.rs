@@ -15,10 +15,22 @@ use std::sync::OnceLock;
 
 use hypha_core::{Config, Error, RunResult, Verified};
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryA(name: *const u8) -> *mut c_void;
     fn GetProcAddress(h: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+// CUDA is Windows-only in this build: on other platforms the loader is a stub,
+// so the backend reports a clean error instead of failing to link.
+#[cfg(not(windows))]
+unsafe fn LoadLibraryA(_name: *const u8) -> *mut c_void {
+    ptr::null_mut()
+}
+#[cfg(not(windows))]
+unsafe fn GetProcAddress(_h: *mut c_void, _name: *const c_char) -> *mut c_void {
+    ptr::null_mut()
 }
 
 const CUBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vm.cubin"));

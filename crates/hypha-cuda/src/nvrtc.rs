@@ -5,10 +5,22 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryA(name: *const u8) -> *mut c_void;
     fn GetProcAddress(h: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+// CUDA is Windows-only in this build: on other platforms the loader is a stub,
+// so the backend reports a clean error instead of failing to link.
+#[cfg(not(windows))]
+unsafe fn LoadLibraryA(_name: *const u8) -> *mut c_void {
+    ptr::null_mut()
+}
+#[cfg(not(windows))]
+unsafe fn GetProcAddress(_h: *mut c_void, _name: *const c_char) -> *mut c_void {
+    ptr::null_mut()
 }
 
 const NVRTC_DLL: &str = "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.2\\bin\\x64\\nvrtc64_130_0.dll";
