@@ -12,6 +12,23 @@ GPU 上要么直接解释执行，要么即时编译成机器码。**换代码�
 
 ---
 
+## 两层，故意分开
+
+Hypha 是两样东西，而且**应该分开用**。
+
+**① 运行时（产品本体）**：跑在 GPU 上的字节码虚拟机——代码槽、epoch、批处理派发、
+三个后端（CPU / CUDA / Vulkan）、能力表。它**只吃字节码**，不认识任何源码语言。
+你可以从 Rust、C（`hypha-capi`）或 Python（`python/`）驱动它——那个 Python 发射器
+从来没碰过 Hypha 语言。
+
+**② 语言（一个前端）**：面向这个运行时的 SPMD 语言（`kernel`、`buf<T>`、`lane_id()`），
+前面有验证器。它的作用是证明「运行时能承载一门真正的语言」，并让示例可读。
+
+两者之间唯一的契约是 [docs/IR.md](docs/IR.md) 里的指令编码。
+**运行时里没有任何一行代码知道这门语言存在。**
+
+---
+
 ## 为什么做这个
 
 现在的 GPU 编程有三个痛点：
@@ -162,15 +179,17 @@ kernel step(p: buf<Particle>, n: i32, dt: f32, g: f32) {
 
 ```
 crates/
-  hypha-core/     ISA、验证器、CPU 解释器、锁步 oracle、代码槽、后端接口
-  hypha-lang/     前端：lexer / parser / 类型 / 代码生成（函数内联、结构体降糖）
-  hypha-cuda/     CUDA 后端：T0 解释器（两个 kernel）+ T1 代码生成 + NVRTC
-  hypha-vk/       Vulkan 后端：T0 解释器（两个变体）+ T1 WGSL 代码生成 + naga
-  hypha-capi/     C ABI（给其他语言嵌入用）
-  hypha-cli/      hypha 命令行：check / build / run / watch / window
-python/           Python 字节码发射器（验证「任何语言都能发字节码」）
-docs/             协议、语言、IR、优化器、嵌入、可移植性、跨 lane、特化
-examples/         可运行的 .hy 程序
+  runtime/            运行时：只吃字节码，完全不知道语言的存在
+    hypha-core/         ISA、验证器、CPU 解释器、锁步 oracle、代码槽、后端接口
+    hypha-cuda/         CUDA 后端：T0 解释器（两个 kernel）+ T1 代码生成 + NVRTC
+    hypha-vk/           Vulkan 后端：T0 解释器（两个变体）+ T1 WGSL 代码生成 + naga
+    hypha-capi/         C ABI（给其他语言嵌入用）
+    hypha-cli/          hypha 命令行：check / build / run / watch / window
+  language/           一个面向运行时的前端
+    hypha-lang/        lexer / parser / 类型 / 代码生成（函数内联、结构体降糖）
+python/               另一个前端：不经过 Hypha 源码，直接发字节码
+docs/                 协议、IR、跨 lane、特化、可移植性……
+examples/             可运行的 .hy 程序
 ```
 
 ---

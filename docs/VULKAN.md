@@ -45,7 +45,7 @@ M1 没有用到子组原语，所以两边都能过；等 M2（解释器）和�
 | M4 | WSL/lavapipe + AVD | 两个新平台跑同一套差分测试 |
 ## M2：把解释器搬上 compute shader（已完成）
 
-`crates/hypha-vk/src/interp.wgsl`（156 行）是 `vm.cu`（约 200 行）的 WGSL 移植：每 invocation 一个 lane，同样的 opcode、同样的陷阱码、同样的寄存器零初始化。
+`crates/runtime/hypha-vk/src/interp.wgsl`（156 行）是 `vm.cu`（约 200 行）的 WGSL 移植：每 invocation 一个 lane，同样的 opcode、同样的陷阱码、同样的寄存器零初始化。
 
 差分测试 5 项 × 2 个设备 = **10 次真机运行，全部逐位一致**（返回值 / 陷阱 / 整个 arena）：
 
@@ -71,7 +71,7 @@ M1 没有用到子组原语，所以两边都能过；等 M2（解释器）和�
 - 性能：目前每次 `run_module` 都重建全部 buffer 和 pipeline，没有缓存。M3 之前不值得优化。
 ## M3：T1 编译到 WGSL（已完成）
 
-`crates/hypha-vk/src/codegen_wgsl.rs`：字节码 → WGSL 文本，和 CUDA 的 `codegen.rs` 同一个骨架——**同一份字节码，换一个文本发射器**。
+`crates/runtime/hypha-vk/src/codegen_wgsl.rs`：字节码 → WGSL 文本，和 CUDA 的 `codegen.rs` 同一个骨架——**同一份字节码，换一个文本发射器**。
 
 差分测试 5 项 × 2 设备全过。
 

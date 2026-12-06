@@ -10,8 +10,8 @@ name = "hypha_lang"
 path = "src/lib.rs"
 
 [dependencies]
-hypha-core = { path = "../hypha-core" }
+hypha-core = { path = "../../runtime/hypha-core" }
 
 [dev-dependencies]
-hypha-cuda = { path = "../hypha-cuda" }
-hypha-vk = { path = "../hypha-vk" }
+hypha-cuda = { path = "../../runtime/hypha-cuda" }
+hypha-vk = { path = "../../runtime/hypha-vk" }

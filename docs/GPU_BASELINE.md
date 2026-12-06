@@ -1,7 +1,7 @@
 # GPU Tier-0 基线（第一个真数）
 
 > 机器：RTX 5060 Laptop 8 GB / sm_120 / driver 621.14 / CUDA 13.2。
-> 内核：`crates/hypha-cuda/src/vm.cu`，每 lane 一个线程，寄存器文件是 `u32 r[32]`。
+> 内核：`crates/runtime/hypha-cuda/src/vm.cu`，每 lane 一个线程，寄存器文件是 `u32 r[32]`。
 > 程序：`sum += i` 循环，每 lane 5 000 次迭代 = 25 008 条指令。
 
 ## 1. 正确性：先对上，再谈快
@@ -97,7 +97,7 @@
 3. 这里测的是「两条等长路径」。真实程序里路径长度差异大、且循环次数不同，退化会更接近最坏情况——但受同一约束支配（延迟掩盖），所以结论方向不变。
 ## 8. T1：编译执行（Liftoff 式单遍代码生成）
 
-`crates/hypha-cuda/src/codegen.rs` 把字节码直接翻译成 CUDA C：**每个寄存器编号变成一个 C 变量**，于是 ptxas 把它分配到真寄存器；控制流按结构化字节码直接生成 `if/else/for`。
+`crates/runtime/hypha-cuda/src/codegen.rs` 把字节码直接翻译成 CUDA C：**每个寄存器编号变成一个 C 变量**，于是 ptxas 把它分配到真寄存器；控制流按结构化字节码直接生成 `if/else/for`。
 编译走 NVRTC（`nvrtc64_130_0.dll`，运行时绑定），PTX 交给驱动加载。按内容哈希缓存，一个程序只编一次。
 
 | lanes | T0 ns/instr | T1 ns/instr | 加速 | T1 编译 |
@@ -132,7 +132,7 @@ tier-up 阈值    52 ms 编译 / 159 ns 差额 ≈ 每 lane 33 万条解释指�
 → 结论：**分化是真实成本，但不是主瓶颈**。语言层不必为它牺牲表达力；真要大改，等有多条并行链的 kernel 再说。
 ## 9. 端到端：第一个真实程序
 
-`crates/hypha-lang`：源文件 → AST → 字节码。语言 v0 只有 `kernel`、`var/if/while/return`、`i32/f32/buf`、`lane_id()`。
+`crates/language/hypha-lang`：源文件 → AST → 字节码。语言 v0 只有 `kernel`、`var/if/while/return`、`i32/f32/buf`、`lane_id()`。
 
 ```
 kernel step(pos: buf, vel: buf, n: i32, dt: f32) {
@@ -196,7 +196,7 @@ L2（常驻 kernel + 门铃）还能再降到个位数 µs，但现在已经没�
 10 µs/帧 距离任何实时预算都有三个数量级的余量。
 ## 11. 热更新：代码槽与 epoch
 
-`hypha-core::Slot`（`crates/hypha-core/src/slot.rs`）：
+`hypha-core::Slot`（`crates/runtime/hypha-core/src/slot.rs`）：
 
 ```
 publish(verified) -> version      // 换指针，旧版本进 retired

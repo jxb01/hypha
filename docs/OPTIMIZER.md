@@ -87,7 +87,7 @@ LOAD r,[b+o] + ADD + STORE [b+o],r   →   LOADADD [b+o],r
 
 ## 7.5 T0.5 实测：一个负结果（重要）
 
-实现：`crates/hypha-core/src/quick.rs`。两步 —— ① 一次性解码成 `Decoded` 结构体；② 把 `LOAD + ALU + STORE` 融成 `F_RMW`、`LOAD + ALU` 融成 `F_LOADALU`。
+实现：`crates/runtime/hypha-core/src/quick.rs`。两步 —— ① 一次性解码成 `Decoded` 结构体；② 把 `LOAD + ALU + STORE` 融成 `F_RMW`、`LOAD + ALU` 融成 `F_LOADALU`。
 
 基准：20 000 次循环，每次 `a[0] += 3`，共 140 010 条解释指令。
 

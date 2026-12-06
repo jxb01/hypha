@@ -15,6 +15,24 @@ does not drop a frame.**
 
 ---
 
+## Two layers, on purpose
+
+Hypha is two things, and they are meant to be used separately.
+
+**1. The runtime** - the product. A bytecode VM that lives on the GPU: code slots, epochs,
+dispatch batching, three backends (CPU / CUDA / Vulkan), capability tables. It consumes bytecode
+and nothing else. You can drive it from Rust, C (`hypha-capi`) or Python (`python/`) - the Python
+emitter never touches the Hypha language.
+
+**2. The language** - one front end that targets the runtime. A small SPMD language (`kernel`,
+`buf<T>`, `lane_id()`) with a verifier in front. It exists to prove the runtime can host a real
+language, and to keep the examples readable.
+
+The only contract between them is the instruction encoding in [docs/IR.md](docs/IR.md).
+Nothing in the runtime knows the language exists.
+
+---
+
 ## Why this exists
 
 GPU programming has three recurring pains:
@@ -170,15 +188,17 @@ subgroups are 64 wide.
 
 ```
 crates/
-  hypha-core/     ISA, verifier, CPU interpreter, lockstep oracle, code slots, backend trait
-  hypha-lang/     front end: lexer / parser / types / codegen (function inlining, struct lowering)
-  hypha-cuda/     CUDA backend: T0 interpreter (two kernels) + T1 codegen + NVRTC
-  hypha-vk/       Vulkan backend: T0 interpreter (two variants) + T1 WGSL codegen + naga
-  hypha-capi/     C ABI (embedding from other languages)
-  hypha-cli/      hypha command line: check / build / run / watch / window
-python/           Python bytecode emitter (proof that any language can emit bytecode)
-docs/             protocol, language, IR, optimizer, embedding, portability, cross-lane, specialization
-examples/         runnable .hy programs
+  runtime/            the GPU runtime: consumes bytecode, knows nothing about the language
+    hypha-core/         ISA, verifier, CPU interpreter, lockstep oracle, code slots, backend trait
+    hypha-cuda/         CUDA backend: T0 interpreter (two kernels) + T1 codegen + NVRTC
+    hypha-vk/           Vulkan backend: T0 interpreter (two variants) + T1 WGSL codegen + naga
+    hypha-capi/         C ABI (embed it from any language)
+    hypha-cli/          hypha command line: check / build / run / watch / window
+  language/           a front end that targets the runtime
+    hypha-lang/         lexer / parser / types / codegen (inlining, struct lowering)
+python/               another front end: emits bytecode without Hypha source
+docs/                 protocol, IR, cross-lane, specialization, portability, ...
+examples/             runnable .hy programs
 ```
 
 ---
