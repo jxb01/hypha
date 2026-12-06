@@ -20,6 +20,9 @@ use hypha_core::{Config, Error, RunResult, Verified};
 const NCUDA_NAMES: &[&str] = &["nvcuda.dll", "libcuda.so.1", "libcuda.so"];
 
 const CUBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vm.cubin"));
+/// Portable fallback: PTX compiled once and checked in, so a machine without
+/// nvcc (Linux, a stock driver-only box) can still load the interpreter.
+const VM_PTX: &[u8] = include_bytes!("vm.ptx");
 
 type CuInit = unsafe extern "system" fn(u32) -> i32;
 type CuDeviceGet = unsafe extern "system" fn(*mut i32, i32) -> i32;
@@ -189,13 +192,20 @@ impl Gpu {
         let arch = device_arch(a, dev)?;
         let mut module: *mut c_void = ptr::null_mut();
         if CUBIN.is_empty() {
-            // Built without nvcc (Linux, or a machine without the toolkit):
-            // compile the interpreter from source with NVRTC.
-            let ptx = crate::nvrtc::compile(include_str!("vm.cu"), &arch)?;
+            // Built without nvcc: prefer the checked-in portable PTX, fall back
+            // to compiling vm.cu at startup with NVRTC.
+            // PTX is text: the driver reads it until a NUL, so the image has to be
+            // zero-terminated. A cubin is binary and does not need this.
+            let mut image: Vec<u8> = if !VM_PTX.is_empty() {
+                VM_PTX.to_vec()
+            } else {
+                crate::nvrtc::compile(include_str!("vm.cu"), &arch)?.into_bytes()
+            };
+            image.push(0);
             ck(
                 a,
-                (a.module_load)(&mut module, ptx.as_ptr() as *const c_void),
-                "cuModuleLoadData(vm.cu via NVRTC)",
+                (a.module_load)(&mut module, image.as_ptr() as *const c_void),
+                "cuModuleLoadData(vm.ptx)",
             )?;
         } else {
             ck(a, (a.module_load)(&mut module, CUBIN.as_ptr() as *const c_void), "cuModuleLoadData")?;
