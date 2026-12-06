@@ -307,6 +307,22 @@ forward  : 4096 envs x (128x32), 3.76 ms/pass, 8.9 GFLOP/s
 `python/hypha_arena.py` lays the arena out by name, so kernels and host code agree on
 offsets without either side hard-coding numbers.
 
+
+### Application example: an RL environment on the GPU
+
+`examples/dla_env.py` is a 2-agent resource-arena environment as a Hypha kernel, ported
+from a numpy reference and verified against it (`max obs diff 2.98e-08`, 0 bad steps).
+`examples/dla_train.py` trains a PyTorch policy on top of it:
+
+```
+update   1  mean return   0.22
+update  30  mean return   2.64
+update  60  mean return   3.26       (13x, end to end 181k env-steps/s)
+```
+
+The training loop only swaps the env; observation, reward and done keep the shapes of
+the numpy original, and obs/rew/done are views into the arena.
+
 ---
 
 ## Measured numbers

@@ -290,6 +290,21 @@ forward  : 4096 envs x (128x32), 3.76 ms/pass, 8.9 GFLOP/s
 
 `python/hypha_arena.py` 按名字布局 arena，内核和宿主不用各自硬编码偏移。
 
+
+### 应用示例：把 RL 环境放到 GPU 上
+
+`examples/dla_env.py` 把「两个 agent 抢资源」的环境写成 Hypha 内核，从 numpy 参考实现移植过来，
+并和它逐字段对过（`max obs diff 2.98e-08`，0 个坏步）。`examples/dla_train.py` 在上面训练一个
+PyTorch 策略：
+
+```
+update   1  mean return   0.22
+update  30  mean return   2.64
+update  60  mean return   3.26       （13 倍，端到端 181k env-steps/s）
+```
+
+训练循环只换了环境；观测/奖励/done 的形状和 numpy 原版一致，且都是 arena 的视图。
+
 ---
 
 ## 实测数字
