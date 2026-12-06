@@ -129,6 +129,8 @@ name = "hypha-capi"
 version = "0.1.0"
 dependencies = [
  "hypha-core",
+ "hypha-cuda",
+ "hypha-vk",
 ]
 
 [[package]]

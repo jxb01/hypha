@@ -58,18 +58,28 @@ class CompileError(Exception):
     pass
 
 
+def _name_of(node):
+    """Name or Attribute -> its last component, so hypha_py.kernel == kernel."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
 def _type_from_annotation(node, structs):
     """f32 / i32 / buf(T) -> a type descriptor."""
-    if isinstance(node, ast.Name):
-        if node.id in ("f32", "float"):
+    nm = _name_of(node)
+    if nm is not None and not isinstance(node, ast.Call):
+        if nm in ("f32", "float"):
             return ("f32",)
-        if node.id in ("i32", "int"):
+        if nm in ("i32", "int"):
             return ("i32",)
-        raise CompileError(f"unknown type {node.id}")
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "buf":
+        raise CompileError(f"unknown type {nm}")
+    if isinstance(node, ast.Call) and _name_of(node.func) == "buf":
         arg = node.args[0]
-        if isinstance(arg, ast.Name):
-            elem = arg.id
+        elem = _name_of(arg)
+        if elem is not None:
             if elem not in structs and elem not in ("f32", "i32"):
                 raise CompileError(f"unknown element type {elem}")
             return ("buf", elem)
@@ -493,9 +503,7 @@ def compile_source(src, kernel_names=None):
 
     structs = {}
     for node in tree.body:
-        if isinstance(node, ast.ClassDef) and any(
-            isinstance(b, ast.Name) and b.id == "Struct" for b in node.bases
-        ):
+        if isinstance(node, ast.ClassDef) and any(_name_of(b) == "Struct" for b in node.bases):
             fields = []
             for item in node.body:
                 if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
@@ -506,7 +514,7 @@ def compile_source(src, kernel_names=None):
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):
             continue
-        is_kernel = any(isinstance(d, ast.Name) and d.id == "kernel" for d in node.decorator_list)
+        is_kernel = any(_name_of(d) == "kernel" for d in node.decorator_list)
         if not is_kernel:
             continue
         if kernel_names and node.name not in kernel_names:

@@ -154,6 +154,32 @@ python vs cpu interpreter : max diff 3.725e-09
 python vs cuda backend    : max diff 3.725e-09
 ```
 
+
+### 从 Python 驱动（强化学习形态）
+
+`python/hypha_runtime.py` 包了 C ABI，可以在运行时选后端。arena 是 numpy 缓冲，原地更新：
+
+```python
+from hypha_runtime import Runtime
+
+rt = Runtime(backend="cuda", lanes=65536)
+mod = rt.load(blob)
+rt.run(mod, arena)          # 一次派发推进 65 536 个环境
+```
+
+`examples/env_grid.py` 并行跑这么多网格世界：先拿 64 lane × 50 步和纯 Python 参考对比，
+再测吞吐：
+
+| 环境数 | 后端 | steps/s | env-steps/s |
+|---|---|---|---|
+| 4 096 | cuda | 2 631 | 10.8 M |
+| 4 096 | cpu | 1 564 | 6.4 M |
+| 65 536 | cuda | 449 | 29.4 M |
+| 65 536 | cpu | 90 | 5.9 M |
+
+已知瓶颈：每一步都是一次主机往返（约 0.35 ms 启动开销 + arena 拷贝），环境数少时它占主导。
+要真正跑强化学习吞吐，下一步是把 arena 常驻显存、一次派发跑多步。
+
 ---
 
 ## 实测数字

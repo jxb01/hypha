@@ -52,9 +52,32 @@ unsafe fn sym<T: Copy>(h: *mut c_void, n: &str) -> Result<T, String> {
     Ok(std::mem::transmute_copy(&p))
 }
 
+/// NVRTC loads its builtins from the same directory by name. Loading it by
+/// absolute path first means Windows resolves the dependency from the module
+/// list instead of failing to find nvrtc-builtins*.dll.
+#[cfg(windows)]
+unsafe fn preload_builtins() {
+    if let Some(dir) = std::path::Path::new(NVRTC_DLL).parent() {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let n = e.file_name();
+                let n = n.to_string_lossy();
+                if n.starts_with("nvrtc-builtins64") && n.ends_with(".dll") {
+                    let p = e.path();
+                    if let Ok(c) = CString::new(p.to_string_lossy().as_bytes()) {
+                        LoadLibraryA(c.as_ptr() as *const u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn api() -> Result<&'static Api, String> {
     static A: OnceLock<Result<Api, String>> = OnceLock::new();
     A.get_or_init(|| unsafe {
+        #[cfg(windows)]
+        preload_builtins();
         let h = LoadLibraryA(CString::new(NVRTC_DLL).unwrap().as_ptr() as *const u8);
         if h.is_null() {
             return Err("nvrtc64_130_0.dll not found".to_string());

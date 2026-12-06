@@ -1,0 +1,124 @@
+"""Tiny Python binding for the Hypha runtime (via the C ABI).
+
+The runtime is backend-selectable: cpu (reference), cuda, or vulkan. The same
+bytecode runs on all of them, so a Python host can develop against the CPU and
+then flip one argument to run on the GPU.
+
+    from hypha_runtime import Runtime
+    rt = Runtime(backend="cuda", lanes=4096)
+    mod = rt.load(blob)
+    rt.run(mod, arena)          # arena is a bytearray or a writable buffer
+"""
+import ctypes
+import pathlib
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DLL_CANDIDATES = [
+    ROOT / "target" / "release" / "hypha.dll",
+    ROOT / "target" / "release" / "libhypha.so",
+    ROOT / "target" / "debug" / "hypha.dll",
+    ROOT / "target" / "debug" / "libhypha.so",
+]
+
+BACKENDS = {"cpu": 0, "cuda": 1, "vulkan": 2}
+
+
+class HyConfig(ctypes.Structure):
+    _fields_ = [
+        ("size", ctypes.c_uint32),
+        ("arena_bytes", ctypes.c_uint32),
+        ("lanes", ctypes.c_uint32),
+        ("groups", ctypes.c_uint32),
+        ("group_size", ctypes.c_uint32),
+        ("step_limit", ctypes.c_uint64),
+    ]
+
+
+class HyResult(ctypes.Structure):
+    _fields_ = [
+        ("size", ctypes.c_uint32),
+        ("total_instrs", ctypes.c_uint64),
+        ("traps", ctypes.c_uint32),
+        ("ret0", ctypes.c_uint32),
+        ("log_len", ctypes.c_uint32),
+    ]
+
+
+_lib = None
+
+
+def _load_lib():
+    global _lib
+    if _lib is not None:
+        return _lib
+    path = next((p for p in DLL_CANDIDATES if p.exists()), None)
+    if path is None:
+        raise RuntimeError("build the C ABI first: cargo build --release -p hypha-capi")
+    lib = ctypes.CDLL(str(path))
+    lib.hy_create_backend.argtypes = [ctypes.POINTER(HyConfig), ctypes.c_uint32]
+    lib.hy_create_backend.restype = ctypes.c_void_p
+    lib.hy_destroy.argtypes = [ctypes.c_void_p]
+    lib.hy_load.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.hy_load.restype = ctypes.c_void_p
+    lib.hy_unload.argtypes = [ctypes.c_void_p]
+    lib.hy_launch.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t]
+    lib.hy_launch.restype = ctypes.POINTER(HyResult)
+    lib.hy_result_free.argtypes = [ctypes.POINTER(HyResult)]
+    lib.hy_last_error.argtypes = [ctypes.c_void_p]
+    lib.hy_last_error.restype = ctypes.c_char_p
+    _lib = lib
+    return lib
+
+
+class Runtime:
+    def __init__(self, backend="cpu", lanes=1, group_size=256, step_limit=10_000_000, arena_bytes=0):
+        self.lib = _load_lib()
+        self.lanes = lanes
+        self.cfg = HyConfig(
+            ctypes.sizeof(HyConfig), arena_bytes, lanes, 1, group_size, step_limit
+        )
+        self.handle = self.lib.hy_create_backend(ctypes.byref(self.cfg), BACKENDS.get(backend, 0))
+        if not self.handle:
+            raise RuntimeError("hy_create_backend failed")
+
+    def __del__(self):
+        if getattr(self, "handle", None):
+            self.lib.hy_destroy(self.handle)
+            self.handle = None
+
+    def load(self, blob):
+        mod = self.lib.hy_load(self.handle, bytes(blob), len(blob))
+        if not mod:
+            raise RuntimeError("verifier rejected the module: " + self._error())
+        return mod
+
+    def _error(self):
+        e = self.lib.hy_last_error(self.handle)
+        return e.decode() if e else "?"
+
+    def run(self, mod, arena, func=0):
+        """Run one launch. arena is a bytearray, memoryview or numpy array (in place)."""
+        if isinstance(arena, np.ndarray):
+            if not arena.flags.c_contiguous:
+                raise RuntimeError("arena must be C-contiguous")
+            ptr = arena.ctypes.data_as(ctypes.c_void_p)
+            n = arena.nbytes
+        else:
+            buf = (ctypes.c_char * len(arena)).from_buffer(arena)
+            ptr = ctypes.cast(buf, ctypes.c_void_p)
+            n = len(arena)
+        res = self.lib.hy_launch(self.handle, mod, func, ptr, n)
+        if not res:
+            raise RuntimeError("launch failed: " + self._error())
+        out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
+        self.lib.hy_result_free(res)
+        return out
+
+    def unload(self, mod):
+        self.lib.hy_unload(mod)
+
+
+def arena_f32(values):
+    return (np.asarray(values, dtype=np.float32)).view(np.uint8)

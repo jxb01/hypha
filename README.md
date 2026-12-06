@@ -162,6 +162,34 @@ python vs cpu interpreter : max diff 3.725e-09
 python vs cuda backend    : max diff 3.725e-09
 ```
 
+
+### Driving it from Python (RL-shaped workloads)
+
+`python/hypha_runtime.py` wraps the C ABI and lets Python choose a backend at runtime.
+The arena is a numpy buffer, updated in place:
+
+```python
+from hypha_runtime import Runtime
+
+rt = Runtime(backend="cuda", lanes=65536)
+mod = rt.load(blob)
+rt.run(mod, arena)          # 65 536 environments stepped in one launch
+```
+
+`examples/env_grid.py` runs that many grid-world environments in parallel. 64 lanes x 50
+steps are checked against a plain Python reference; then it measures throughput:
+
+| envs | backend | steps/s | env-steps/s |
+|---|---|---|---|
+| 4 096 | cuda | 2 631 | 10.8 M |
+| 4 096 | cpu | 1 564 | 6.4 M |
+| 65 536 | cuda | 449 | 29.4 M |
+| 65 536 | cpu | 90 | 5.9 M |
+
+Known limit: every step is a host round trip (about 0.35 ms of launch overhead plus the
+arena copy), which dominates at low environment counts. The next step for real RL
+throughput is to keep the arena device-resident and run several steps per launch.
+
 ---
 
 ## Measured numbers

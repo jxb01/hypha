@@ -7,6 +7,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
+use hypha_core::backend::{Backend, Prepared, RunSpec};
 use hypha_core::{verify, Config, Verified};
 
 pub const HY_OK: i32 = 0;
@@ -28,12 +29,15 @@ pub struct HyConfig {
 #[repr(C)]
 pub struct HyRuntime {
     cfg: Config,
+    backend: Box<dyn Backend>,
     error: Option<CString>,
 }
 
 #[repr(C)]
 pub struct HyModule {
     verified: Verified,
+    // one prepared object per function, so any kernel index can be launched
+    prepared: Vec<Box<dyn Prepared>>,
 }
 
 #[repr(C)]
@@ -68,7 +72,45 @@ pub extern "C" fn hy_create(cfg: *const HyConfig) -> *mut HyRuntime {
                 c.step_limit = if c0.step_limit == 0 { 10_000_000 } else { c0.step_limit };
             }
         }
-        Box::into_raw(Box::new(HyRuntime { cfg: c, error: None }))
+        Box::into_raw(Box::new(HyRuntime { cfg: c, backend: Box::new(hypha_core::Cpu::new()), error: None }))
+    }));
+    r.unwrap_or(ptr::null_mut())
+}
+
+/// kind: 0 = cpu, 1 = cuda, 2 = vulkan. Falls back to cpu if the backend is
+/// unavailable, so a Python host can ask for "cuda" and still run anywhere.
+fn make_backend(kind: u32) -> Box<dyn Backend> {
+    match kind {
+        1 => match hypha_cuda::Cuda::open() {
+            Ok(c) => Box::new(c),
+            Err(_) => Box::new(hypha_core::Cpu::new()),
+        },
+        2 => {
+            let dev = hypha_vk::enumerate().ok().and_then(|g| g.into_iter().find(|d| d.compute_queue));
+            match dev.and_then(|d| hypha_vk::Vulkan::open(d.index).ok()) {
+                Some(v) => Box::new(v),
+                None => Box::new(hypha_core::Cpu::new()),
+            }
+        }
+        _ => Box::new(hypha_core::Cpu::new()),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hy_create_backend(cfg: *const HyConfig, kind: u32) -> *mut HyRuntime {
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let mut c = Config::default();
+        if !cfg.is_null() {
+            let c0 = unsafe { &*cfg };
+            if c0.size as usize >= std::mem::size_of::<HyConfig>() {
+                c.lanes = c0.lanes.max(1);
+                c.groups = c0.groups.max(1);
+                c.group_size = if c0.group_size == 0 { 256 } else { c0.group_size };
+                c.step_limit = if c0.step_limit == 0 { 10_000_000 } else { c0.step_limit };
+            }
+        }
+        let backend = make_backend(kind);
+        Box::into_raw(Box::new(HyRuntime { cfg: c, backend, error: None }))
     }));
     r.unwrap_or(ptr::null_mut())
 }
@@ -86,7 +128,27 @@ pub extern "C" fn hy_load(rt: *mut HyRuntime, bytes: *const u8, len: usize) -> *
     let data = unsafe { slice::from_raw_parts(bytes, len) };
     let res = catch_unwind(AssertUnwindSafe(|| verify(data, 0)));
     match res {
-        Ok(Ok(v)) => Box::into_raw(Box::new(HyModule { verified: v })),
+        Ok(Ok(v)) => {
+            let cfg = rt.cfg;
+            let mut prepared = Vec::new();
+            let mut fail: Option<String> = None;
+            for f in 0..v.module.funcs.len() {
+                match rt.backend.prepare(&RunSpec { module: &v, func: f, cfg }) {
+                    Ok(p) => prepared.push(p),
+                    Err(e) => {
+                        fail = Some(e);
+                        break;
+                    }
+                }
+            }
+            match fail {
+                Some(e) => {
+                    set_err(rt, HY_E_ARG, &format!("prepare: {e}"));
+                    ptr::null_mut()
+                }
+                None => Box::into_raw(Box::new(HyModule { verified: v, prepared })),
+            }
+        }
         Ok(Err(e)) => { set_err(rt, HY_E_VERIFY, &format!("{e} (code {})", e.code())); ptr::null_mut() }
         Err(_) => { set_err(rt, HY_E_PANIC, "panic inside verifier"); ptr::null_mut() }
     }
@@ -108,12 +170,16 @@ pub extern "C" fn hy_launch(
 ) -> *mut HyResult {
     if rt.is_null() || m.is_null() || (arena.is_null() && arena_len != 0) { return ptr::null_mut(); }
     let rt = unsafe { &mut *rt };
-    let m = unsafe { &*m };
-    let cfg = rt.cfg;
+    let m = unsafe { &mut *m };
     let buf = unsafe { slice::from_raw_parts_mut(arena, arena_len) };
-    let res = catch_unwind(AssertUnwindSafe(|| hypha_core::run(&m.verified, func as usize, &cfg, buf)));
+    let idx = func as usize;
+    if idx >= m.prepared.len() {
+        set_err(rt, HY_E_ARG, "no such function in this module");
+        return ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| m.prepared[idx].run(buf)));
     match res {
-        Ok(r) => {
+        Ok(Ok(r)) => {
             let traps = r.lanes.iter().filter(|l| l.trap.is_some()).count() as u32;
             let ret0 = r.lanes.first().map(|l| l.ret).unwrap_or(0);
             Box::into_raw(Box::new(HyResult {
@@ -124,7 +190,8 @@ pub extern "C" fn hy_launch(
                 log_len: r.log.len() as u32,
             }))
         }
-        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside interpreter"); ptr::null_mut() }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside backend"); ptr::null_mut() }
+        Ok(Err(e)) => { set_err(rt, HY_E_ARG, &format!("run: {e}")); ptr::null_mut() }
     }
 }
 
