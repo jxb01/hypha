@@ -205,6 +205,37 @@ rt.run_pipeline(mod, arena, steps=100, plan=plan)
 | 顺序执行，每步两次往返 | 1 886 | 7.7 M |
 | 每次派发 100 步 | 53 785 | **220 M** |
 
+
+### 神经网络翻译 + 编译门禁
+
+`python/translate.py` 让 DeepSeek 把内核改写成 Hypha，然后**拒绝任何编译不过或跑不起来的输出**：
+
+```bash
+python python/translate.py examples/to_translate.py              # 单个文件
+python python/translate.py --dir kernels --glob '*.cu' --from cuda  # 批量
+```
+
+闭环是：翻译 → 编译（验证器）→ 运行 → 失败就把错误回灌重试。**模型可替换，门禁才是重点。**
+
+```
+translating to_translate (python) with deepseek-chat
+  round 1: compiled -> 904 bytes, ['integrate', 'spring_force']
+  round 1: ran on the CPU backend without traps
+```
+
+CUDA C 也能翻得很干净：
+
+```python
+@kernel
+def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
+    i = lane_id()
+    if i >= n:
+        return
+    y[i] = a * x[i] + y[i]
+```
+
+API key 不进仓库：从 `DEEPSEEK_API_KEY` 或未跟踪的 `.deepseek_key` 读取。
+
 ---
 
 ## 实测数字

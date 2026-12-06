@@ -217,6 +217,40 @@ plain Python reference in both modes:
 | sequential, 2 round trips per step | 1 886 | 7.7 M |
 | 100 steps per dispatch | 53 785 | **220 M** |
 
+
+### Neural translation, with a compile gate
+
+`python/translate.py` asks DeepSeek to rewrite kernels into Hypha, then refuses anything that
+does not compile and run:
+
+```bash
+python python/translate.py examples/to_translate.py              # one file
+python python/translate.py --dir kernels --glob '*.cu' --from cuda  # batch
+```
+
+The loop is translate -> compile (verifier) -> run -> on failure, feed the error back and
+retry. The model is the replaceable part; the gate is the point.
+
+```
+translating to_translate (python) with deepseek-chat
+  round 1: compiled -> 904 bytes, ['integrate', 'spring_force']
+  round 1: ran on the CPU backend without traps
+```
+
+A CUDA C file comes out just as clean:
+
+```python
+@kernel
+def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
+    i = lane_id()
+    if i >= n:
+        return
+    y[i] = a * x[i] + y[i]
+```
+
+The API key is never committed: it comes from `DEEPSEEK_API_KEY` or a gitignored
+`.deepseek_key` file.
+
 ---
 
 ## Measured numbers
