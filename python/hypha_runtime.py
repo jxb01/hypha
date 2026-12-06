@@ -22,7 +22,7 @@ DLL_CANDIDATES = [
     ROOT / "target" / "debug" / "libhypha.so",
 ]
 
-BACKENDS = {"cpu": 0, "cuda": 1, "vulkan": 2}
+BACKENDS = {"cpu": 0, "cuda": 1, "vulkan": 2, "cuda-shared": 3}
 
 
 class HyConfig(ctypes.Structure):
@@ -67,6 +67,8 @@ def _load_lib():
     lib.hy_launch.restype = ctypes.POINTER(HyResult)
     lib.hy_launch_batch.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
     lib.hy_launch_batch.restype = ctypes.POINTER(HyResult)
+    lib.hy_launch_resident.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_uint64, ctypes.c_size_t, ctypes.c_uint32]
+    lib.hy_launch_resident.restype = ctypes.POINTER(HyResult)
     lib.hy_launch_pipeline.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
     lib.hy_launch_pipeline.restype = ctypes.POINTER(HyResult)
     lib.hy_result_free.argtypes = [ctypes.POINTER(HyResult)]
@@ -77,7 +79,9 @@ def _load_lib():
 
 
 class Runtime:
-    def __init__(self, backend="cpu", lanes=1, group_size=256, step_limit=10_000_000, arena_bytes=0):
+    def __init__(self, backend="cpu", lanes=1, group_size=256, step_limit=10_000_000, arena_bytes=0, shared=False):
+        if shared and backend == "cuda":
+            backend = "cuda-shared"
         self.lib = _load_lib()
         self.lanes = lanes
         self.cfg = HyConfig(
@@ -152,6 +156,23 @@ class Runtime:
         res = self.lib.hy_launch_pipeline(self.handle, mod, flat, len(plan), ptr, n, steps)
         if not res:
             raise RuntimeError("pipeline launch failed: " + self._error())
+        out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
+        self.lib.hy_result_free(res)
+        return out
+
+    def run_resident(self, mod, dev_ptr, arena_len, steps=1, plan=None):
+        """Run a plan against an arena that already lives in device memory.
+
+        dev_ptr is a raw device address (torch tensor .data_ptr()). Nothing is
+        copied for the arena; only the per-lane results come back."""
+        plan = plan or [(0, 1)]
+        flat = (ctypes.c_uint32 * (len(plan) * 2))()
+        for i, (f, reps) in enumerate(plan):
+            flat[i * 2] = f
+            flat[i * 2 + 1] = reps
+        res = self.lib.hy_launch_resident(self.handle, mod, flat, len(plan), ctypes.c_uint64(dev_ptr), arena_len, steps)
+        if not res:
+            raise RuntimeError("resident launch failed: " + self._error())
         out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
         self.lib.hy_result_free(res)
         return out

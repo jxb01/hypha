@@ -85,6 +85,12 @@ fn make_backend(kind: u32) -> Box<dyn Backend> {
             Ok(c) => Box::new(c),
             Err(_) => Box::new(hypha_core::Cpu::new()),
         },
+        // 3 = CUDA on the device primary context: required for zero-copy with
+        // tensors allocated by another library (see hy_launch_resident).
+        3 => match hypha_cuda::Cuda::open_shared() {
+            Ok(c) => Box::new(c),
+            Err(_) => Box::new(hypha_core::Cpu::new()),
+        },
         2 => {
             let dev = hypha_vk::enumerate().ok().and_then(|g| g.into_iter().find(|d| d.compute_queue));
             match dev.and_then(|d| hypha_vk::Vulkan::open(d.index).ok()) {
@@ -276,6 +282,48 @@ pub extern "C" fn hy_launch_pipeline(
         }
         Err(_) => { set_err(rt, HY_E_PANIC, "panic inside backend"); ptr::null_mut() }
         Ok(Err(e)) => { set_err(rt, HY_E_ARG, &format!("run_pipeline: {e}")); ptr::null_mut() }
+    }
+}
+
+/// Run a plan against an arena that already lives in device memory.
+/// No arena copy happens: only the small per-lane result arrays come back.
+#[no_mangle]
+pub extern "C" fn hy_launch_resident(
+    rt: *mut HyRuntime,
+    m: *mut HyModule,
+    plan: *const u32,
+    plan_len: u32,
+    dev_ptr: u64,
+    arena_len: usize,
+    steps: u32,
+) -> *mut HyResult {
+    if rt.is_null() || m.is_null() || plan.is_null() || dev_ptr == 0 {
+        return ptr::null_mut();
+    }
+    let rt = unsafe { &mut *rt };
+    let m = unsafe { &mut *m };
+    let pairs = unsafe { slice::from_raw_parts(plan, plan_len as usize * 2) };
+    let mut parsed: Vec<(usize, u32)> = Vec::with_capacity(plan_len as usize);
+    for c in pairs.chunks(2) {
+        parsed.push((c[0] as usize, c[1].max(1)));
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        rt.backend.run_resident(&m.verified, rt.cfg, dev_ptr, arena_len, steps, &parsed)
+    }));
+    match res {
+        Ok(Ok(r)) => {
+            let traps = r.lanes.iter().filter(|l| l.trap.is_some()).count() as u32;
+            let ret0 = r.lanes.first().map(|l| l.ret).unwrap_or(0);
+            Box::into_raw(Box::new(HyResult {
+                size: std::mem::size_of::<HyResult>() as u32,
+                total_instrs: r.total_instrs,
+                traps,
+                ret0,
+                log_len: r.log.len() as u32,
+            }))
+        }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside backend"); ptr::null_mut() }
+        Ok(Err(e)) => { set_err(rt, HY_E_ARG, &format!("run_resident: {e}")); ptr::null_mut() }
     }
 }
 

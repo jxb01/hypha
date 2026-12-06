@@ -49,6 +49,8 @@ type CuLaunchKernel = unsafe extern "system" fn(
     *mut c_void, u32, u32, u32, u32, u32, u32, u32, *mut c_void, *mut *mut c_void, *mut c_void,
 ) -> i32;
 type CuCtxSynchronize = unsafe extern "system" fn() -> i32;
+type CuDevicePrimaryCtxRetain = unsafe extern "system" fn(*mut *mut c_void, i32) -> i32;
+type CuCtxSetCurrent = unsafe extern "system" fn(*mut c_void) -> i32;
 type CuGetErrorName = unsafe extern "system" fn(i32, *mut *const c_char) -> i32;
 
 #[allow(dead_code)]
@@ -57,6 +59,8 @@ struct Api {
     device_get: CuDeviceGet,
     ctx_create: CuCtxCreate,
     ctx_destroy: CuCtxDestroy,
+    ctx_primary_retain: CuDevicePrimaryCtxRetain,
+    ctx_set_current: CuCtxSetCurrent,
     module_load: CuModuleLoadData,
     module_get_function: CuModuleGetFunction,
     mem_alloc: CuMemAlloc,
@@ -89,6 +93,8 @@ impl Api {
                 device_get: sym(h, "cuDeviceGet")?,
                 ctx_create: sym(h, "cuCtxCreate_v2")?,
                 ctx_destroy: sym(h, "cuCtxDestroy_v2")?,
+                ctx_primary_retain: sym(h, "cuDevicePrimaryCtxRetain")?,
+                ctx_set_current: sym(h, "cuCtxSetCurrent")?,
                 module_load: sym(h, "cuModuleLoadData")?,
                 module_get_function: sym(h, "cuModuleGetFunction")?,
                 mem_alloc: sym(h, "cuMemAlloc_v2")?,
@@ -133,6 +139,7 @@ pub fn needs_lockstep(v: &Verified) -> bool {
 
 pub struct Gpu {
     ctx: *mut c_void,
+    shared_ctx: bool,
     func: *mut c_void,
     func_fast: *mut c_void,
     jit: RefCell<HashMap<u64, *mut c_void>>,
@@ -167,6 +174,7 @@ impl Gpu {
             )?;
             Ok(Gpu {
                 ctx,
+                shared_ctx: false,
                 func,
                 func_fast,
                 jit: RefCell::new(HashMap::new()),
@@ -176,13 +184,76 @@ impl Gpu {
         }
     }
 
+    /// Use the device's PRIMARY context instead of a private one.
+    ///
+    /// This is what makes zero-copy possible: PyTorch (and every other CUDA
+    /// consumer) keeps its memory in the primary context, and a pointer is only
+    /// valid inside the context that allocated it. Sharing the context means a
+    /// torch tensor's data_ptr() can be handed straight to a kernel.
+    ///
+    /// The cost is that we now share the device with the host application: its
+    /// streams, its allocation failures and ours are the same context.
+    pub fn new_shared() -> Result<Gpu, String> {
+        let a = api()?;
+        unsafe {
+            ck(a, (a.init)(0), "cuInit")?;
+            let mut dev: i32 = 0;
+            ck(a, (a.device_get)(&mut dev, 0), "cuDeviceGet")?;
+            let mut ctx: *mut c_void = ptr::null_mut();
+            ck(a, (a.ctx_primary_retain)(&mut ctx, dev), "cuDevicePrimaryCtxRetain")?;
+            ck(a, (a.ctx_set_current)(ctx), "cuCtxSetCurrent")?;
+            Gpu::load_into(ctx, true)
+        }
+    }
+
+    unsafe fn load_into(ctx: *mut c_void, shared: bool) -> Result<Gpu, String> {
+        let a = api()?;
+        let mut module: *mut c_void = ptr::null_mut();
+        ck(a, (a.module_load)(&mut module, CUBIN.as_ptr() as *const c_void), "cuModuleLoadData")?;
+        let mut func: *mut c_void = ptr::null_mut();
+        ck(
+            a,
+            (a.module_get_function)(&mut func, module, b"hy_vm_run\0".as_ptr() as *const c_char),
+            "cuModuleGetFunction",
+        )?;
+        let mut func_fast: *mut c_void = ptr::null_mut();
+        ck(
+            a,
+            (a.module_get_function)(&mut func_fast, module, b"hy_vm_run_fast\0".as_ptr() as *const c_char),
+            "cuModuleGetFunction(fast)",
+        )?;
+        Ok(Gpu {
+            ctx,
+            shared_ctx: shared,
+            func,
+            func_fast,
+            jit: RefCell::new(HashMap::new()),
+            res: RefCell::new(HashMap::new()),
+            compile_ms: Cell::new(0.0),
+        })
+    }
+
+    /// Make this backend's context current on the calling thread.
+    ///
+    /// CUDA handles are only valid while their context is current. With both a
+    /// private context and the primary context alive in one process (the copy
+    /// path and the zero-copy path), the current context can change under us,
+    /// so every entry point re-asserts it.
+    fn make_current(&self) {
+        if let Ok(a) = api() {
+            unsafe { (a.ctx_set_current)(self.ctx); }
+        }
+    }
+
     pub fn run(&self, v: &Verified, func: usize, cfg: &Config, arena: &mut [u8]) -> Result<RunResult, String> {
+        self.make_current();
         let h = if needs_lockstep(v) { self.func } else { self.func_fast };
         self.launch(h, v, func, cfg, arena)
     }
 
     /// T1: compile the bytecode to CUDA C, JIT it with NVRTC, launch that.
     pub fn run_jit(&self, v: &Verified, func: usize, cfg: &Config, arena: &mut [u8]) -> Result<RunResult, String> {
+        self.make_current();
         let f = self.jit_func(v, func)?;
         self.launch(f, v, func, cfg, arena)
     }
@@ -201,6 +272,7 @@ impl Gpu {
     /// Load PTX into this context. Cheap (a module load plus a symbol lookup),
     /// so it belongs on the frame thread, not the compile thread.
     pub fn install_ptx(&self, ptx: &str) -> Result<*mut c_void, String> {
+        self.make_current();
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for b in ptx.as_bytes() {
             h ^= *b as u64;
@@ -272,6 +344,7 @@ impl Gpu {
         steps: u32,
         plan: &[(usize, u32)],
     ) -> Result<RunResult, String> {
+        self.make_current();
         let a = api()?;
         let lanes = cfg.lanes.max(1);
         let key = res_key(v, lanes, arena.len());
@@ -355,6 +428,115 @@ impl Gpu {
             ck(a, (a.dtoh)(rets.as_mut_ptr() as *mut c_void, r.rets, lanes as usize * 4), "read rets")?;
             ck(a, (a.dtoh)(instrs.as_mut_ptr() as *mut c_void, r.instrs, lanes as usize * 8), "read instrs")?;
 
+            let mut out = RunResult::default();
+            for i in 0..lanes as usize {
+                out.total_instrs += instrs[i];
+                out.lanes.push(hypha_core::LaneOutcome {
+                    lane: i as u32,
+                    trap: match traps[i] {
+                        0 => None,
+                        c => Some(Error::Trap(c)),
+                    },
+                    instrs: instrs[i],
+                    ret: rets[i],
+                });
+            }
+            Ok(out)
+        }
+    }
+
+    /// Run a plan against an arena that already lives in device memory.
+    ///
+    /// Nothing crosses the bus for the arena: the kernel writes into the caller's
+    /// buffer (a torch tensor, typically) and the host only reads back the small
+    /// per-lane trap/return arrays. This is the zero-copy path.
+    pub fn run_resident(
+        &self,
+        v: &Verified,
+        cfg: &Config,
+        arena_ptr: u64,
+        arena_len: usize,
+        steps: u32,
+        plan: &[(usize, u32)],
+    ) -> Result<RunResult, String> {
+        self.make_current();
+        let a = api()?;
+        let lanes = cfg.lanes.max(1);
+        let key = res_key(v, lanes, arena_len) ^ arena_ptr.rotate_left(17).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let r = {
+            let mut cache = self.res.borrow_mut();
+            if let Some(x) = cache.get(&key) {
+                *x
+            } else {
+                let x = unsafe { alloc_res_ext(a, v, lanes, arena_ptr, arena_len)? };
+                cache.insert(key, x);
+                x
+            }
+        };
+        let mut handles: Vec<(*mut c_void, usize, u32)> = Vec::new();
+        for (func, reps) in plan {
+            if *func >= v.module.funcs.len() {
+                return Err(format!("resident: no function {func}"));
+            }
+            handles.push((self.jit_func(v, *func)?, *func, (*reps).max(1)));
+        }
+        unsafe {
+            let zero: u32 = 0;
+            ck(a, (a.htod)(r.loglen, &zero as *const u32 as *const c_void, 4), "reset loglen")?;
+            let block = 64u32;
+            let grid = (lanes + block - 1) / block;
+            for _ in 0..steps.max(1) {
+                for (fh, func, reps) in handles.iter() {
+                    for _ in 0..*reps {
+                        let mut h_code = r.code;
+                        let mut h_const = r.cst;
+                        let mut h_jump = r.jmp;
+                        let mut h_arena = r.arena;
+                        let mut h_traps = r.traps;
+                        let mut h_rets = r.rets;
+                        let mut h_instrs = r.instrs;
+                        let mut h_log = r.log;
+                        let mut h_loglen = r.loglen;
+                        let mut code_len = v.module.code.len() as u32;
+                        let mut entry = v.module.funcs[*func].entry;
+                        let mut arena_len_u = arena_len as u32;
+                        let mut lanes_u = lanes;
+                        let mut step_limit = cfg.step_limit;
+                        let mut deadline: u64 = 2_000_000_000;
+                        let mut log_cap = LOG_CAP as u32;
+                        let mut params: Vec<*mut c_void> = vec![
+                            &mut h_code as *mut u64 as *mut c_void,
+                            &mut code_len as *mut u32 as *mut c_void,
+                            &mut h_const as *mut u64 as *mut c_void,
+                            &mut h_jump as *mut u64 as *mut c_void,
+                            &mut entry as *mut u32 as *mut c_void,
+                            &mut h_arena as *mut u64 as *mut c_void,
+                            &mut arena_len_u as *mut u32 as *mut c_void,
+                            &mut lanes_u as *mut u32 as *mut c_void,
+                            &mut step_limit as *mut u64 as *mut c_void,
+                            &mut deadline as *mut u64 as *mut c_void,
+                            &mut h_traps as *mut u64 as *mut c_void,
+                            &mut h_rets as *mut u64 as *mut c_void,
+                            &mut h_instrs as *mut u64 as *mut c_void,
+                            &mut h_log as *mut u64 as *mut c_void,
+                            &mut log_cap as *mut u32 as *mut c_void,
+                            &mut h_loglen as *mut u64 as *mut c_void,
+                        ];
+                        ck(
+                            a,
+                            (a.launch)(*fh, grid, 1, 1, block, 1, 1, 0, ptr::null_mut(), params.as_mut_ptr(), ptr::null_mut()),
+                            "cuLaunchKernel(resident)",
+                        )?;
+                    }
+                }
+            }
+            ck(a, (a.sync)(), "cuCtxSynchronize(resident)")?;
+            let mut traps = vec![0u32; lanes as usize];
+            let mut rets = vec![0u32; lanes as usize];
+            let mut instrs = vec![0u64; lanes as usize];
+            ck(a, (a.dtoh)(traps.as_mut_ptr() as *mut c_void, r.traps, lanes as usize * 4), "read traps")?;
+            ck(a, (a.dtoh)(rets.as_mut_ptr() as *mut c_void, r.rets, lanes as usize * 4), "read rets")?;
+            ck(a, (a.dtoh)(instrs.as_mut_ptr() as *mut c_void, r.instrs, lanes as usize * 8), "read instrs")?;
             let mut out = RunResult::default();
             for i in 0..lanes as usize {
                 out.total_instrs += instrs[i];
@@ -530,8 +712,37 @@ unsafe fn alloc_res(a: &Api, v: &Verified, lanes: u32, arena_len: usize) -> Resu
     ck(a, (a.mem_alloc)(&mut r.loglen, 4), "alloc loglen")?;
     Ok(r)
 }
+/// Allocate everything a dispatch needs EXCEPT the arena, which is an external
+/// device pointer (a torch tensor, a Vulkan-imported allocation, ...).
+unsafe fn alloc_res_ext(
+    a: &Api,
+    v: &Verified,
+    lanes: u32,
+    arena_ptr: u64,
+    _arena_len: usize,
+) -> Result<Res, String> {
+    let n_code = v.module.code.len();
+    let consts: Vec<u32> = if v.module.consts.is_empty() { vec![0] } else { v.module.consts.clone() };
+    let mut r = Res { code: 0, cst: 0, jmp: 0, arena: arena_ptr, traps: 0, rets: 0, instrs: 0, log: 0, loglen: 0 };
+    ck(a, (a.mem_alloc)(&mut r.code, n_code * 4), "alloc code")?;
+    ck(a, (a.htod)(r.code, v.module.code.as_ptr() as *const c_void, n_code * 4), "copy code")?;
+    ck(a, (a.mem_alloc)(&mut r.cst, consts.len() * 4), "alloc consts")?;
+    ck(a, (a.htod)(r.cst, consts.as_ptr() as *const c_void, consts.len() * 4), "copy consts")?;
+    ck(a, (a.mem_alloc)(&mut r.jmp, n_code * 4), "alloc jump")?;
+    ck(a, (a.htod)(r.jmp, v.jump.as_ptr() as *const c_void, n_code * 4), "copy jump")?;
+    ck(a, (a.mem_alloc)(&mut r.traps, lanes as usize * 4), "alloc traps")?;
+    ck(a, (a.mem_alloc)(&mut r.rets, lanes as usize * 4), "alloc rets")?;
+    ck(a, (a.mem_alloc)(&mut r.instrs, lanes as usize * 8), "alloc instrs")?;
+    ck(a, (a.mem_alloc)(&mut r.log, LOG_CAP * 3 * 4), "alloc log")?;
+    ck(a, (a.mem_alloc)(&mut r.loglen, 4), "alloc loglen")?;
+    Ok(r)
+}
+
 impl Drop for Gpu {
     fn drop(&mut self) {
+        if self.shared_ctx {
+            return; // the primary context belongs to the process, not to us
+        }
         if let Ok(a) = api() {
             unsafe { (a.ctx_destroy)(self.ctx) };
         }
@@ -547,6 +758,10 @@ use std::sync::Arc;
 pub struct Cuda(pub Arc<Gpu>);
 
 impl Cuda {
+    pub fn open_shared() -> Result<Cuda, String> {
+        Ok(Cuda(Arc::new(Gpu::new_shared()?)))
+    }
+
     pub fn open() -> Result<Cuda, String> {
         Ok(Cuda(Arc::new(Gpu::new()?)))
     }
@@ -577,6 +792,18 @@ impl Backend for Cuda {
         plan: &[(usize, u32)],
     ) -> Result<hypha_core::RunResult, String> {
         self.0.run_pipeline(module, &cfg, arena, steps, plan)
+    }
+
+    fn run_resident(
+        &self,
+        module: &hypha_core::verify::Verified,
+        cfg: hypha_core::Config,
+        arena_ptr: u64,
+        arena_len: usize,
+        steps: u32,
+        plan: &[(usize, u32)],
+    ) -> Result<hypha_core::RunResult, String> {
+        self.0.run_resident(module, &cfg, arena_ptr, arena_len, steps, plan)
     }
 
     fn prepare(&self, spec: &RunSpec) -> Result<Box<dyn Prepared>, String> {

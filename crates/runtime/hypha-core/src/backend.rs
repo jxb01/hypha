@@ -67,6 +67,21 @@ pub trait Backend {
     /// Run a plan (function, repeats) in order, `steps` times over one arena.
     /// The default is sequential; backends that can submit the whole plan in
     /// one go override it and pay the round trip once.
+    /// Run against an arena that already lives in device memory. Nothing is
+    /// copied for the arena; only the small per-lane result arrays come back.
+    /// Backends without external-memory support return an error.
+    fn run_resident(
+        &self,
+        _module: &Verified,
+        _cfg: Config,
+        _arena_ptr: u64,
+        _arena_len: usize,
+        _steps: u32,
+        _plan: &[(usize, u32)],
+    ) -> Result<RunResult, String> {
+        Err("this backend cannot use an external device arena".to_string())
+    }
+
     fn run_pipeline(
         &self,
         module: &Verified,
