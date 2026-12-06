@@ -1,12 +1,24 @@
-# Hypha as a kernel: what this could mean, and what it cannot
+# Hypha as a supervisor: what this branch is, and what it is not
 
-This folder is a copy of the Hypha runtime, kept aside to explore one question:
-**can a verifiable GPU bytecode runtime act as the kernel of a system?**
+**TL;DR** - this branch is `main` plus one layer: a **GPU process supervisor**.
+A process is a bytecode module with its own arena window; the supervisor dispatches it
+round-robin, handles a mailbox syscall, kills it on a trap, and can **swap its code while
+its state keeps running**. It is **not an operating system**: no preemption, no privilege
+levels, no interrupts, no drivers.
 
-The short answer is: **it can be a supervisor/scheduler — not an operating system kernel.**
-This document is the honest map of which part is which, so the idea can be evaluated
-before it becomes a claim.
+The question it explores: what does a scheduler look like when every program is a few
+hundred bytes, can be replaced at any step boundary, and is verified before it runs?
 
+Quick start:
+
+```bash
+git merge main                 # always start from the mainline
+cargo build --release -p hypha-capi
+python examples/process_demo.py
+```
+
+The rest of this document maps OS responsibilities to what actually exists, so the idea
+can be evaluated before it becomes a claim.
 ---
 
 ## 1. What a kernel must provide, and what we actually have
