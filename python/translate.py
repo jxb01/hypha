@@ -64,6 +64,16 @@ EXPRESSIONS
     lane_id()                -> i32, the lane's index
     ballot(cmp), compact(cmp), scan(x)
 
+PARAMETER CONTRACT (mandatory, the differential test relies on it)
+    For a source function f(a, b, s):
+        @kernel
+        def f(a: buf(f32), b: buf(f32), out: buf(f32), n: i32, s: f32):
+    * one buffer per array parameter, SAME name and SAME order
+    * then exactly one extra buffer named out, which receives the return value
+    * then n: i32  (the element count)
+    * then the scalar parameters, same names and order
+    * arrays are flat 1-D float32: index them with the lane id
+
 RULES
     * Every kernel starts by computing i = lane_id() and returning when i >= n,
       unless the caller explicitly does not need a bounds check.
@@ -145,7 +155,7 @@ def run_once(blob, lanes=64):
     return True
 
 
-def translate(src, lang, key, rounds):
+def translate(src, lang, key, rounds, check_math=True):
     messages = [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": USER.format(lang=lang, src=src)},
@@ -160,10 +170,24 @@ def translate(src, lang, key, rounds):
             try:
                 run_once(blob)
                 print("  round %d: ran on the CPU backend without traps" % attempt)
-                return code, history
             except Exception as e:
                 err = "runtime: %s" % e
                 print("  round %d: %s" % (attempt, err))
+            else:
+                if check_math and lang == "python":
+                    import difftest
+                    try:
+                        ok, report = difftest.verify(src, code)
+                    except Exception as e:
+                        ok, report = False, ["differential harness error: %s" % e]
+                    for line in report:
+                        print("    " + line)
+                    if ok:
+                        print("  round %d: differential test passed" % attempt)
+                        return code, history
+                    err = "wrong results:\n" + "\n".join(report)
+                else:
+                    return code, history
         else:
             print("  round %d: compile error: %s" % (attempt, err))
         history.append(code)
@@ -175,14 +199,14 @@ def translate(src, lang, key, rounds):
     return None, history
 
 
-def batch(folder, pattern, lang, rounds, _unused):
+def batch(folder, pattern, lang, rounds, check_math=True):
     key = load_key()
-    files = sorted(folder.glob(pattern))
+    files = [f for f in sorted(folder.glob(pattern)) if not f.stem.endswith("_hy")]
     ok, failed, rounds_total = 0, [], 0
     for p in files:
         src = p.read_text(encoding="utf-8")
         print("\n== %s ==" % p.name)
-        code, history = translate(src, lang, key, rounds)
+        code, history = translate(src, lang, key, rounds, check_math)
         rounds_total += max(1, len(history) + (1 if code else 0))
         if code is None:
             failed.append(p.name)
@@ -204,13 +228,14 @@ def main():
     ap.add_argument("--stdin", action="store_true")
     ap.add_argument("--from", dest="lang", default="python")
     ap.add_argument("--rounds", type=int, default=3)
+    ap.add_argument("--no-verify", action="store_true", help="skip the differential gate")
     ap.add_argument("-o", "--out", help="write the Hypha source here")
     ap.add_argument("--dir", help="translate every matching file in this directory")
     ap.add_argument("--glob", default="*.py")
     args = ap.parse_args()
 
     if args.dir:
-        return batch(pathlib.Path(args.dir), args.glob, args.lang, args.rounds, args.key if hasattr(args, 'key') else None)
+        return batch(pathlib.Path(args.dir), args.glob, args.lang, args.rounds, not args.no_verify)
 
     if args.stdin:
         src = sys.stdin.read()
@@ -224,7 +249,7 @@ def main():
 
     key = load_key()
     print("translating %s (%s) with %s" % (name, args.lang, MODEL))
-    code, history = translate(src, args.lang, key, args.rounds)
+    code, history = translate(src, args.lang, key, args.rounds, not args.no_verify)
     if code is None:
         print("FAILED: no attempt compiled")
         return 1

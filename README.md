@@ -251,6 +251,29 @@ def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
 The API key is never committed: it comes from `DEEPSEEK_API_KEY` or a gitignored
 `.deepseek_key` file.
 
+
+The gate checks math, not just syntax. `python/difftest.py` generates random inputs, runs the
+original function and the translated kernel, and compares the results:
+
+```
+round 1: compile error: unsupported call Particle
+round 2: compiled -> 664 bytes, ['integrate', 'spring_force']
+    differential harness error: unknown element type Particle
+round 3: compiled -> 256 bytes, ['integrate', 'spring_force']
+    integrate: max abs diff 0.000e+00, rel 0.000e+00 -> match
+    spring_force: max abs diff 0.000e+00, rel 0.000e+00 -> match
+  round 3: differential test passed
+```
+
+Two failures got repaired automatically there: the model first invented a `Particle()`, then used
+a struct the harness could not compare. The contract it enforces:
+
+* one buffer per source array parameter, same name and order
+* one extra buffer named `out` that receives the return value
+* then `n: i32`, then the scalar parameters
+
+CUDA C has no executable reference, so those files pass the compile gate only.
+
 ---
 
 ## Measured numbers

@@ -236,6 +236,29 @@ def saxpy(y: buf(f32), x: buf(f32), a: f32, n: i32):
 
 API key 不进仓库：从 `DEEPSEEK_API_KEY` 或未跟踪的 `.deepseek_key` 读取。
 
+
+门禁验证的是**数学**，不只是语法。`python/difftest.py` 生成随机输入，跑原函数和翻译后的内核，
+比较结果：
+
+```
+round 1: compile error: unsupported call Particle
+round 2: compiled -> 664 bytes, ['integrate', 'spring_force']
+    differential harness error: unknown element type Particle
+round 3: compiled -> 256 bytes, ['integrate', 'spring_force']
+    integrate: max abs diff 0.000e+00, rel 0.000e+00 -> match
+    spring_force: max abs diff 0.000e+00, rel 0.000e+00 -> match
+  round 3: differential test passed
+```
+
+上面这两次失败都是**自动修好的**：模型先编了个 `Particle()`，又用了门禁比不了的结构体。
+门禁强制的契约：
+
+* 每个源数组参数对应一个同名、同序的 buffer 参数
+* 再多一个名为 `out` 的 buffer，承接返回值
+* 然后 `n: i32`，然后是标量参数
+
+CUDA C 没有可执行的参考实现，所以那类文件只过编译门禁。
+
 ---
 
 ## 实测数字
