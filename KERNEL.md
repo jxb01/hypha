@@ -126,3 +126,17 @@ runs the interpreter in **4.98 ms**. Same results, one tier lower.
 
 So the minimal stack is: **Linux kernel + NVIDIA driver + one shared library.**
 No toolkit, no Python, no CUDA SDK on the target.
+
+---
+
+## Branch policy
+
+This branch develops **independently**. It is not intended to merge into `main`.
+
+* `main` is the runtime: a verifiable GPU bytecode runtime with a product story.
+* `kernel` is an exploration: the same runtime used as a process supervisor.
+* Changes here may break the runtime's assumptions on purpose; do not expect them
+  upstream, and do not expect `main`'s new work to land here for free.
+
+If the experiment ever produces something the runtime should own, port it as a
+small, tested change on `main` under its own name - do not merge this branch.
