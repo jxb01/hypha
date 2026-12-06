@@ -129,14 +129,31 @@ No toolkit, no Python, no CUDA SDK on the target.
 
 ---
 
-## Branch policy
+## Branch policy: one layer, always on top of mainline
 
-This branch develops **independently**. It is not intended to merge into `main`.
+This branch owns **exactly one layer**: the coordination and running of processes
+(the supervisor). It does not own the runtime - the ISA, the backends, the front ends
+and the tests live on `main`.
 
-* `main` is the runtime: a verifiable GPU bytecode runtime with a product story.
-* `kernel` is an exploration: the same runtime used as a process supervisor.
-* Changes here may break the runtime's assumptions on purpose; do not expect them
-  upstream, and do not expect `main`'s new work to land here for free.
+Every version starts by merging the current mainline, and only afterwards does the
+supervisor work happen:
 
+```bash
+git -C D:/hypha-kernel-wt merge main
+# ... work on the supervisor only ...
+git -C D:/hypha-kernel-wt push
+```
+
+So a kernel version is never a fork that drifts: it is `main` plus a thin coordination
+layer. If a change to the runtime is genuinely needed, it is made **on main first**, and
+this branch picks it up on the next merge.
+
+Practical rules:
+
+* touch only the supervisor files here (`KERNEL.md`, `examples/process_demo.py`, and any
+  new supervisor module); everything else should arrive from `main`
+* no cherry-picking runtime work into this branch - merge, do not copy
+* keep the merge clean: if a conflict appears outside the supervisor files, it means the
+  boundary was crossed
 If the experiment ever produces something the runtime should own, port it as a
 small, tested change on `main` under its own name - do not merge this branch.
