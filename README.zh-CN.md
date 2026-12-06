@@ -211,6 +211,10 @@ rt.run_pipeline(mod, arena, steps=100, plan=plan)
 
 下面的转译器由 [DeepSeek](https://www.deepseek.com)（`deepseek-chat`）驱动。
 
+**哪些是模型驱动的，哪些不是。** 转译器是模型驱动的；运行时、指令集、三个后端和测试都不是。
+这个分界正是重点：字节码契约足够严格，模型可以照着它写内核，而验证器、CPU 参考实现和差分门禁
+会把模型写错的地方全部抓出来。**模型生成的代码之所以能安全接入，是因为目标本身可验证。**
+
 `python/translate.py` 让 DeepSeek 把内核改写成 Hypha，然后**拒绝任何编译不过或跑不起来的输出**：
 
 ```bash

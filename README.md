@@ -223,6 +223,12 @@ plain Python reference in both modes:
 
 The translator below is powered by [DeepSeek](https://www.deepseek.com) (`deepseek-chat`).
 
+**What is model-driven here, and what is not.** The translator is model-driven; the runtime,
+the ISA, the three backends and the tests are not. That split is the point: the bytecode
+contract is strict enough that a model can write kernels against it, and the verifier, the CPU
+oracle and the differential gate catch everything it gets wrong. Model-written code is only
+safe to accept because the target is checkable.
+
 `python/translate.py` asks DeepSeek to rewrite kernels into Hypha, then refuses anything that
 does not compile and run:
 
