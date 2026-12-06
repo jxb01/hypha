@@ -417,11 +417,29 @@ examples/             runnable .hy programs
 **84 tests**, three backends, six hardware implementations (CPU / NVIDIA CUDA / NVIDIA Vulkan /
 Intel Vulkan / llvmpipe / Adreno).
 
-The runtime is close to done. The language is still a kernel DSL: it cannot yet express a whole
-program (no host-side code, no standard library, no packaging).
+Three front ends share one runtime: the Hypha language (`crates/language`), a Python subset
+(`python/hypha_py.py`), and a model-driven translator (`python/translate.py`) that refuses any
+kernel that fails to compile or to match the original math.
+
+What it has been used for:
+
+* a live particle window (hot reload, 80 fps)
+* a parallel-env RL loop (multi-kernel pipelines, 220M env-steps/s)
+* a 2-agent resource-arena environment ported from numpy, verified bit-for-bit
+  (`max obs diff 2.98e-08`) and trained end to end (mean return 0.22 -> 3.26)
+
+Known gaps, in the order they would bite:
+
+1. no int -> float conversion in the ISA (worked around in the port with an f32 counter)
+2. no exp / softmax, so sampling has to happen on the host
+3. Vulkan does not implement `print`, and T1-Vulkan rejects cross-lane ops
+4. no zero-copy sharing with CUDA tensors (every dispatch copies the arena both ways)
+5. Android is `adb push` only, there is no APK
 
 ```bash
-cargo test          # 84 tests
+cargo test                       # 84 tests
+python examples/dla_env.py --check   # differential test vs the numpy reference
+python examples/dla_train.py         # the RL showcase
 ```
 
 ---

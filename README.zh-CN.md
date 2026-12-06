@@ -397,8 +397,26 @@ examples/             可运行的 .hy 程序
 
 **84 项测试**，三个后端、六种硬件实现（CPU / NVIDIA CUDA / NVIDIA Vulkan / Intel Vulkan / llvmpipe / Adreno）。
 
-后端已接近完成；语言还是「能写 kernel 的 DSL」，离「能写程序」差宿主语言、标准库、打包。
+三个前端共用一套运行时：Hypha 语言（`crates/language`）、Python 子集（`python/hypha_py.py`）、
+以及模型驱动的转译器（`python/translate.py`）——它拒绝任何编译不过、或和原实现数值不一致的内核。
 
-```
-cargo test          # 84 项
+实际用它做过的东西：
+
+* 实时粒子窗口（热更新，80 fps）
+* 并行环境 RL 循环（多内核流水线，220M env-steps/s）
+* 从 numpy 移植过来的双 agent 抢资源环境，逐字段一致（`max obs diff 2.98e-08`），
+  端到端训练完成（平均回报 0.22 → 3.26）
+
+已知缺口，按会先咬人的顺序：
+
+1. ISA 里没有 int→float 转换（移植时用 f32 计数器绕过）
+2. 没有 exp / softmax，采样只能在宿主侧做
+3. Vulkan 没实现 `print`，且 T1-Vulkan 不支持跨 lane
+4. 没有和 CUDA 张量的零拷贝（每次派发 arena 都要来回拷）
+5. Android 只能 `adb push`，没有 APK
+
+```bash
+cargo test                       # 84 项
+python examples/dla_env.py --check   # 和 numpy 参考实现做差分测试
+python examples/dla_train.py         # RL 展示
 ```
