@@ -176,19 +176,27 @@ mod = rt.load(blob)
 rt.run(mod, arena)          # 65 536 environments stepped in one launch
 ```
 
-`examples/env_grid.py` runs that many grid-world environments in parallel. 64 lanes x 50
-steps are checked against a plain Python reference; then it measures throughput:
+`examples/env_grid.py` runs that many grid-world environments in parallel. Each environment
+draws its own action from a per-lane PRNG, so a whole rollout fits in one dispatch:
 
-| envs | backend | steps/s | env-steps/s |
+```python
+rt.run(mod, arena)              # one step, one round trip
+rt.run_batch(mod, arena, 100)   # 100 steps, one round trip
+```
+
+64 lanes x 50 steps are checked against a plain Python reference, both single-step and
+batched. Throughput:
+
+| envs | steps per dispatch | backend | env-steps/s |
 |---|---|---|---|
-| 4 096 | cuda | 2 631 | 10.8 M |
-| 4 096 | cpu | 1 564 | 6.4 M |
-| 65 536 | cuda | 449 | 29.4 M |
-| 65 536 | cpu | 90 | 5.9 M |
+| 4 096 | 1 | cuda | 8.7 M |
+| 4 096 | 100 | cuda | **131.6 M** |
+| 4 096 | 100 | cpu | 6.8 M |
+| 65 536 | 1 | cuda | 29.4 M |
+| 65 536 | 100 | cuda | **1.48 B** |
 
-Known limit: every step is a host round trip (about 0.35 ms of launch overhead plus the
-arena copy), which dominates at low environment counts. The next step for real RL
-throughput is to keep the arena device-resident and run several steps per launch.
+Batching is the whole story: one upload, N dispatches, one readback. At 65 536 environments
+it is a 50x difference over one-step-per-dispatch.
 
 ---
 

@@ -195,6 +195,46 @@ pub extern "C" fn hy_launch(
     }
 }
 
+/// Like hy_launch, but runs the kernel reps times in one submit. One arena
+/// upload and one readback for the whole batch: this is what makes stepping a
+/// simulation from a host language cheap.
+#[no_mangle]
+pub extern "C" fn hy_launch_batch(
+    rt: *mut HyRuntime,
+    m: *mut HyModule,
+    func: u32,
+    arena: *mut u8,
+    arena_len: usize,
+    reps: u32,
+) -> *mut HyResult {
+    if rt.is_null() || m.is_null() || (arena.is_null() && arena_len != 0) { return ptr::null_mut(); }
+    let rt = unsafe { &mut *rt };
+    let m = unsafe { &mut *m };
+    let buf = unsafe { slice::from_raw_parts_mut(arena, arena_len) };
+    let idx = func as usize;
+    if idx >= m.prepared.len() {
+        set_err(rt, HY_E_ARG, "no such function in this module");
+        return ptr::null_mut();
+    }
+    let reps = reps.max(1);
+    let res = catch_unwind(AssertUnwindSafe(|| m.prepared[idx].run_batch(buf, reps)));
+    match res {
+        Ok(Ok(r)) => {
+            let traps = r.lanes.iter().filter(|l| l.trap.is_some()).count() as u32;
+            let ret0 = r.lanes.first().map(|l| l.ret).unwrap_or(0);
+            Box::into_raw(Box::new(HyResult {
+                size: std::mem::size_of::<HyResult>() as u32,
+                total_instrs: r.total_instrs,
+                traps,
+                ret0,
+                log_len: r.log.len() as u32,
+            }))
+        }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside backend"); ptr::null_mut() }
+        Ok(Err(e)) => { set_err(rt, HY_E_ARG, &format!("run_batch: {e}")); ptr::null_mut() }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn hy_result_free(r: *mut HyResult) {
     if r.is_null() { return; }

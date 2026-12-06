@@ -235,6 +235,11 @@ class Kernel:
                 ast.Mult: hb.FMUL if lt == ("f32",) else hb.MUL,
                 ast.Div: hb.FDIV if lt == ("f32",) else hb.DIV,
                 ast.Mod: None if lt == ("f32",) else hb.MOD,
+                ast.BitAnd: None if lt == ("f32",) else hb.AND,
+                ast.BitOr: None if lt == ("f32",) else hb.OR,
+                ast.BitXor: None if lt == ("f32",) else hb.XOR,
+                ast.LShift: None if lt == ("f32",) else hb.SHL,
+                ast.RShift: None if lt == ("f32",) else hb.SHR,
             }.get(type(node.op))
             if op is None:
                 raise CompileError(f"unsupported operator {type(node.op).__name__} for {lt}")
