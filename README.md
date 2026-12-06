@@ -1,3 +1,19 @@
+> **This is the `kernel` branch.**
+>
+> It is `main` plus exactly one layer: a **GPU process supervisor** — a process is a
+> bytecode module with its own arena window, dispatched round-robin, with a mailbox
+> syscall and **code hot-swap while state keeps running**. The runtime itself (ISA,
+> backends, front ends, tests) is unchanged from `main`.
+>
+> * read **[KERNEL.md](KERNEL.md)** for the design and the honest limits — no preemption,
+>   no privilege levels, no drivers: this is a supervisor, **not an operating system**
+> * run `python examples/process_demo.py` to watch an out-of-bounds process get trapped
+>   and killed while the others keep running, then a live code swap
+> * every version starts by merging `main`, so this stays close to the mainline
+>
+> Everything below is the main branch's README.
+
+---
 # Hypha
 
 [![CI](https://github.com/jxb01/hypha/actions/workflows/ci.yml/badge.svg)](https://github.com/jxb01/hypha/actions/workflows/ci.yml)
