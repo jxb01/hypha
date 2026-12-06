@@ -808,13 +808,17 @@ impl Backend for Cuda {
     }
 
     fn prepare(&self, spec: &RunSpec) -> Result<Box<dyn Prepared>, String> {
-        // Pay the NVRTC compile here, not on the first frame.
-        let _ = self.0.run_jit(spec.module, spec.func, &spec.cfg, &mut vec![0u8; 64]);
+        // Pay the NVRTC compile here, not on the first frame. If the toolkit is
+        // missing (a driver-only Linux box, for instance) fall back to the
+        // interpreter: same semantics, lower tier. The capability is decided
+        // once, here, not on every launch.
+        let jit = self.0.run_jit(spec.module, spec.func, &spec.cfg, &mut vec![0u8; 64]).is_ok();
         Ok(Box::new(CudaPrepared {
             gpu: self.0.clone(),
             module: spec.module.clone(),
             func: spec.func,
             cfg: spec.cfg,
+            jit,
         }))
     }
 }
@@ -824,14 +828,28 @@ struct CudaPrepared {
     module: hypha_core::Verified,
     func: usize,
     cfg: hypha_core::Config,
+    /// True when NVRTC compiled the kernel; false means we run the interpreter.
+    jit: bool,
 }
 
 impl Prepared for CudaPrepared {
     fn run(&mut self, arena: &mut [u8]) -> Result<hypha_core::RunResult, String> {
-        self.gpu.run_jit(&self.module, self.func, &self.cfg, arena)
+        if self.jit {
+            self.gpu.run_jit(&self.module, self.func, &self.cfg, arena)
+        } else {
+            self.gpu.run(&self.module, self.func, &self.cfg, arena)
+        }
     }
 
     fn run_batch(&mut self, arena: &mut [u8], reps: u32) -> Result<hypha_core::RunResult, String> {
-        self.gpu.run_batch(&self.module, self.func, &self.cfg, arena, reps)
+        if self.jit {
+            self.gpu.run_batch(&self.module, self.func, &self.cfg, arena, reps)
+        } else {
+            let mut out = hypha_core::RunResult::default();
+            for _ in 0..reps.max(1) {
+                out = self.gpu.run(&self.module, self.func, &self.cfg, arena)?;
+            }
+            Ok(out)
+        }
     }
 }
