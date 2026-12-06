@@ -191,6 +191,9 @@ fn main(
       case 0x15u: { r[d] = bitcast<u32>(sqrt(bitcast<f32>(r[a]))); }
       case 0x16u: { r[d] = r[a] & 0x7FFFFFFFu; }
       case 0x17u: { r[d] = r[a] ^ 0x80000000u; }
+      case 0x33u: { r[d] = bitcast<u32>(f32(bitcast<i32>(r[a]))); }
+      case 0x34u: { r[d] = u32(i32(bitcast<f32>(r[a]))); }
+      case 0x35u: { r[d] = bitcast<u32>(exp(bitcast<f32>(r[a]))); }
       case 0x18u: { r[d] = bitcast<u32>(min(bitcast<f32>(r[a]), bitcast<f32>(r[b]))); }
       case 0x19u: { r[d] = bitcast<u32>(max(bitcast<f32>(r[a]), bitcast<f32>(r[b]))); }
       case 0x1Au: { aux = r[a] == r[b]; }
@@ -222,20 +225,6 @@ fn main(
         let ad = i32(r[a]) + sext12(w) * 4;
         if (ad < 0 || u32(ad) + 4u > narena * 4u) { trap = 2u; alive = false; next = false; break; }
         arena[u32(ad) / 4u] = r[d];
-      }
-      case 0x33u, 0x34u, 0x35u: {
-        let ad = i32(r[a]);
-        if (ad < 0 || u32(ad) + 4u > narena * 4u) { trap = 2u; alive = false; next = false; break; }
-        let idx = u32(ad) / 4u;
-        let old = arena[idx];
-        if (op == 0x33u) {
-          arena[idx] = old + r[b];
-        } else if (op == 0x35u) {
-          arena[idx] = r[b];
-        } else {
-          if (old == r[d]) { arena[idx] = r[b]; }
-        }
-        r[d] = old;
       }
       case 0x39u: { r[d] = lane; }
       case 0x3Bu: { r[d] = hdr.lanes; }

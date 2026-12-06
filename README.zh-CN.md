@@ -417,8 +417,8 @@ examples/             可运行的 .hy 程序
 
 已知缺口，按会先咬人的顺序：
 
-1. ISA 里没有 int→float 转换（移植时用 f32 计数器绕过）
-2. 没有 exp / softmax，采样只能在宿主侧做
+1. `EXP` 是唯一允许跨后端有差异（±2 ulp）的指令，其余全部逐位一致
+2. 还没有 softmax 内核，采样仍在宿主侧
 3. Vulkan 没实现 `print`，且 T1-Vulkan 不支持跨 lane
 4. 没有和 CUDA 张量的零拷贝（每次派发 arena 都要来回拷）
 5. Android 只能 `adb push`，没有 APK

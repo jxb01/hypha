@@ -76,7 +76,9 @@ r0..r31   每 lane 32 个 32-bit 通用寄存器
 | 访存 | `LOAD.B dst, [base + off]` | base 是句柄寄存器 |
 | | `STORE.B [base + off], src` | |
 | | `LOAD.C / STORE.C` | 带边界检查（checked 模式） |
-| 原子 | `ATOM.ADD / ATOM.CAS / ATOM.EXCH` | 只对 grid 作用域 |
+| 转换 | `I2F dst, src` | i32 → f32，精确 |
+| | `F2I dst, src` | f32 → i32，向零截断；越界饱和 |
+| | `EXP dst, src` | e^x（f32）。**跨后端允许 ±2 ulp 差异**，见 SPECIALIZATION.md |
 | 并行原语 | `COMPACT` `SCAN` `BALLOT` | 后端实现，保证子组无关 |
 | 系统 | `LANE_ID` `GROUP_ID` `LANE_COUNT` `GROUP_COUNT` | |
 | | `CLOCK` | 纳秒 |

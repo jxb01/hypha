@@ -5,6 +5,7 @@
 //! driver is a clean error instead of a link failure.
 
 pub mod codegen;
+pub mod dylib;
 pub mod nvrtc;
 
 use std::cell::{Cell, RefCell};
@@ -15,23 +16,8 @@ use std::sync::OnceLock;
 
 use hypha_core::{Config, Error, RunResult, Verified};
 
-#[cfg(windows)]
-#[link(name = "kernel32")]
-extern "system" {
-    fn LoadLibraryA(name: *const u8) -> *mut c_void;
-    fn GetProcAddress(h: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-
-// CUDA is Windows-only in this build: on other platforms the loader is a stub,
-// so the backend reports a clean error instead of failing to link.
-#[cfg(not(windows))]
-unsafe fn LoadLibraryA(_name: *const u8) -> *mut c_void {
-    ptr::null_mut()
-}
-#[cfg(not(windows))]
-unsafe fn GetProcAddress(_h: *mut c_void, _name: *const c_char) -> *mut c_void {
-    ptr::null_mut()
-}
+/// Where the CUDA driver library lives on each platform.
+const NCUDA_NAMES: &[&str] = &["nvcuda.dll", "libcuda.so.1", "libcuda.so"];
 
 const CUBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vm.cubin"));
 
@@ -50,13 +36,16 @@ type CuLaunchKernel = unsafe extern "system" fn(
 ) -> i32;
 type CuCtxSynchronize = unsafe extern "system" fn() -> i32;
 type CuDevicePrimaryCtxRetain = unsafe extern "system" fn(*mut *mut c_void, i32) -> i32;
+type CuDeviceGetAttribute = unsafe extern "system" fn(*mut i32, u32, i32) -> i32;
 type CuCtxSetCurrent = unsafe extern "system" fn(*mut c_void) -> i32;
 type CuGetErrorName = unsafe extern "system" fn(i32, *mut *const c_char) -> i32;
 
 #[allow(dead_code)]
 struct Api {
+    _lib: dylib::Lib,
     init: CuInit,
     device_get: CuDeviceGet,
+    device_get_attribute: CuDeviceGetAttribute,
     ctx_create: CuCtxCreate,
     ctx_destroy: CuCtxDestroy,
     ctx_primary_retain: CuDevicePrimaryCtxRetain,
@@ -72,38 +61,36 @@ struct Api {
     error_name: CuGetErrorName,
 }
 
-unsafe fn sym<T: Copy>(h: *mut c_void, name: &str) -> Result<T, String> {
-    let c = CString::new(name).map_err(|_| "bad symbol".to_string())?;
-    let p = GetProcAddress(h, c.as_ptr());
-    if p.is_null() {
-        return Err(format!("nvcuda.dll is missing symbol {name}"));
+unsafe fn sym<T: Copy>(lib: &dylib::Lib, name: &str) -> Result<T, String> {
+    match lib.sym(name) {
+        Some(p) => Ok(std::mem::transmute_copy(&p)),
+        None => Err(format!("the CUDA driver is missing symbol {name}")),
     }
-    Ok(std::mem::transmute_copy(&p))
 }
 
 impl Api {
     fn load() -> Result<Api, String> {
         unsafe {
-            let h = LoadLibraryA(b"nvcuda.dll\0".as_ptr());
-            if h.is_null() {
-                return Err("nvcuda.dll not found (no NVIDIA driver?)".to_string());
-            }
+            let lib = dylib::Lib::open(NCUDA_NAMES)
+                .ok_or("no CUDA driver (nvcuda.dll / libcuda.so.1)")?;
             Ok(Api {
-                init: sym(h, "cuInit")?,
-                device_get: sym(h, "cuDeviceGet")?,
-                ctx_create: sym(h, "cuCtxCreate_v2")?,
-                ctx_destroy: sym(h, "cuCtxDestroy_v2")?,
-                ctx_primary_retain: sym(h, "cuDevicePrimaryCtxRetain")?,
-                ctx_set_current: sym(h, "cuCtxSetCurrent")?,
-                module_load: sym(h, "cuModuleLoadData")?,
-                module_get_function: sym(h, "cuModuleGetFunction")?,
-                mem_alloc: sym(h, "cuMemAlloc_v2")?,
-                mem_free: sym(h, "cuMemFree_v2")?,
-                htod: sym(h, "cuMemcpyHtoD_v2")?,
-                dtoh: sym(h, "cuMemcpyDtoH_v2")?,
-                launch: sym(h, "cuLaunchKernel")?,
-                sync: sym(h, "cuCtxSynchronize")?,
-                error_name: sym(h, "cuGetErrorName")?,
+                init: sym(&lib, "cuInit")?,
+                device_get: sym(&lib, "cuDeviceGet")?,
+                device_get_attribute: sym(&lib, "cuDeviceGetAttribute")?,
+                ctx_create: sym(&lib, "cuCtxCreate_v2")?,
+                ctx_destroy: sym(&lib, "cuCtxDestroy_v2")?,
+                ctx_primary_retain: sym(&lib, "cuDevicePrimaryCtxRetain")?,
+                ctx_set_current: sym(&lib, "cuCtxSetCurrent")?,
+                module_load: sym(&lib, "cuModuleLoadData")?,
+                module_get_function: sym(&lib, "cuModuleGetFunction")?,
+                mem_alloc: sym(&lib, "cuMemAlloc_v2")?,
+                mem_free: sym(&lib, "cuMemFree_v2")?,
+                htod: sym(&lib, "cuMemcpyHtoD_v2")?,
+                dtoh: sym(&lib, "cuMemcpyDtoH_v2")?,
+                launch: sym(&lib, "cuLaunchKernel")?,
+                sync: sym(&lib, "cuCtxSynchronize")?,
+                error_name: sym(&lib, "cuGetErrorName")?,
+                _lib: lib,
             })
         }
     }
@@ -128,6 +115,16 @@ fn ck(a: &Api, rc: i32, what: &str) -> Result<(), String> {
     Err(format!("{what}: {s} ({rc})"))
 }
 
+/// "compute_86" for a 8.6 device, "compute_120" for Blackwell.
+unsafe fn device_arch(a: &Api, dev: i32) -> Result<String, String> {
+    let mut major: i32 = 0;
+    let mut minor: i32 = 0;
+    // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75, _MINOR = 76
+    ck(a, (a.device_get_attribute)(&mut major, 75, dev), "cuDeviceGetAttribute(major)")?;
+    ck(a, (a.device_get_attribute)(&mut minor, 76, dev), "cuDeviceGetAttribute(minor)")?;
+    Ok(format!("compute_{major}{minor}"))
+}
+
 /// Cross-lane ops need the lockstep kernel (warp-wide syncs). Everything else
 /// takes the barrier-free variant, which is 44% faster at low occupancy.
 pub fn needs_lockstep(v: &Verified) -> bool {
@@ -140,6 +137,7 @@ pub fn needs_lockstep(v: &Verified) -> bool {
 pub struct Gpu {
     ctx: *mut c_void,
     shared_ctx: bool,
+    arch: String,
     func: *mut c_void,
     func_fast: *mut c_void,
     jit: RefCell<HashMap<u64, *mut c_void>>,
@@ -158,29 +156,7 @@ impl Gpu {
             ck(a, (a.device_get)(&mut dev, 0), "cuDeviceGet")?;
             let mut ctx: *mut c_void = ptr::null_mut();
             ck(a, (a.ctx_create)(&mut ctx, 0, dev), "cuCtxCreate")?;
-            let mut module: *mut c_void = ptr::null_mut();
-            ck(a, (a.module_load)(&mut module, CUBIN.as_ptr() as *const c_void), "cuModuleLoadData")?;
-            let mut func: *mut c_void = ptr::null_mut();
-            ck(
-                a,
-                (a.module_get_function)(&mut func, module, b"hy_vm_run\0".as_ptr() as *const c_char),
-                "cuModuleGetFunction",
-            )?;
-            let mut func_fast: *mut c_void = ptr::null_mut();
-            ck(
-                a,
-                (a.module_get_function)(&mut func_fast, module, b"hy_vm_run_fast\0".as_ptr() as *const c_char),
-                "cuModuleGetFunction(fast)",
-            )?;
-            Ok(Gpu {
-                ctx,
-                shared_ctx: false,
-                func,
-                func_fast,
-                jit: RefCell::new(HashMap::new()),
-                res: RefCell::new(HashMap::new()),
-                compile_ms: Cell::new(0.0),
-            })
+            Gpu::load_into(ctx, false)
         }
     }
 
@@ -208,8 +184,22 @@ impl Gpu {
 
     unsafe fn load_into(ctx: *mut c_void, shared: bool) -> Result<Gpu, String> {
         let a = api()?;
+        let mut dev: i32 = 0;
+        ck(a, (a.device_get)(&mut dev, 0), "cuDeviceGet")?;
+        let arch = device_arch(a, dev)?;
         let mut module: *mut c_void = ptr::null_mut();
-        ck(a, (a.module_load)(&mut module, CUBIN.as_ptr() as *const c_void), "cuModuleLoadData")?;
+        if CUBIN.is_empty() {
+            // Built without nvcc (Linux, or a machine without the toolkit):
+            // compile the interpreter from source with NVRTC.
+            let ptx = crate::nvrtc::compile(include_str!("vm.cu"), &arch)?;
+            ck(
+                a,
+                (a.module_load)(&mut module, ptx.as_ptr() as *const c_void),
+                "cuModuleLoadData(vm.cu via NVRTC)",
+            )?;
+        } else {
+            ck(a, (a.module_load)(&mut module, CUBIN.as_ptr() as *const c_void), "cuModuleLoadData")?;
+        }
         let mut func: *mut c_void = ptr::null_mut();
         ck(
             a,
@@ -225,6 +215,7 @@ impl Gpu {
         Ok(Gpu {
             ctx,
             shared_ctx: shared,
+            arch,
             func,
             func_fast,
             jit: RefCell::new(HashMap::new()),

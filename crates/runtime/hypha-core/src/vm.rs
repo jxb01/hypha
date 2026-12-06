@@ -211,31 +211,9 @@ fn run_lane(
                     None => { trap = Some(Error::Trap(TRAP_OOB)); break; }
                 }
             }
-            op::ATOMADD | op::ATOMCAS | op::ATOMEXCH => {
-                let a = regs[ra as usize] as i64;
-                if a < 0 || (a as usize).saturating_add(4) > arena.len() {
-                    trap = Some(Error::Trap(TRAP_OOB));
-                    break;
-                }
-                let a = a as usize;
-                let old = u32::from_le_bytes([arena[a], arena[a + 1], arena[a + 2], arena[a + 3]]);
-                match o {
-                    op::ATOMADD => {
-                        let nv = old.wrapping_add(regs[rb as usize]);
-                        arena[a..a + 4].copy_from_slice(&nv.to_le_bytes());
-                    }
-                    op::ATOMEXCH => {
-                        arena[a..a + 4].copy_from_slice(&regs[rb as usize].to_le_bytes());
-                    }
-                    _ => {
-                        if old == regs[dst as usize] {
-                            arena[a..a + 4].copy_from_slice(&regs[rb as usize].to_le_bytes());
-                        }
-                    }
-                }
-                set!(dst, old);
-                pc += 1;
-            }
+            op::I2F => { let x = (regs[ra as usize] as i32) as f32; set!(dst, x.to_bits()); pc += 1; }
+            op::F2I => { let x = f32::from_bits(regs[ra as usize]) as i32; set!(dst, x as u32); pc += 1; }
+            op::EXP => { let x = f32::from_bits(regs[ra as usize]).exp(); set!(dst, x.to_bits()); pc += 1; }
             op::LANEID => { set!(dst, lane); pc += 1; }
             op::GROUPID => { set!(dst, group); pc += 1; }
             op::LANECOUNT => { set!(dst, cfg.lanes); pc += 1; }

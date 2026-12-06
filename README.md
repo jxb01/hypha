@@ -440,8 +440,8 @@ What it has been used for:
 
 Known gaps, in the order they would bite:
 
-1. no int -> float conversion in the ISA (worked around in the port with an f32 counter)
-2. no exp / softmax, so sampling has to happen on the host
+1. `EXP` is the only instruction whose results may differ across backends (up to 2 ulp); everything else is bit-identical
+2. no softmax kernel yet, so sampling still happens on the host
 3. Vulkan does not implement `print`, and T1-Vulkan rejects cross-lane ops
 4. no zero-copy sharing with CUDA tensors (every dispatch copies the arena both ways)
 5. Android is `adb push` only, there is no APK

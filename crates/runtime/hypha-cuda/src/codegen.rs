@@ -88,6 +88,9 @@ pub fn emit(v: &Verified, func: usize) -> Result<String, String> {
             op::FSUB => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(__uint_as_float({}) - __uint_as_float({}))", rd(a), rd(b)))); }
             op::FMUL => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(__uint_as_float({}) * __uint_as_float({}))", rd(a), rd(b)))); }
             op::FDIV => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(__uint_as_float({}) / __uint_as_float({}))", rd(a), rd(b)))); }
+            op::I2F => { let t = format!("__float_as_uint((float)(int){})", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
+            op::F2I => { let t = format!("(unsigned)(int)__uint_as_float({})", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
+            op::EXP => { let t = format!("__float_as_uint(expf(__uint_as_float({})))", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
             op::FSQRT => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(sqrtf(__uint_as_float({})))", rd(a)))); }
             op::FABS => { let _ = writeln!(s, "  {}", wr(d, &format!("({} & 0x7fffffffu)", rd(a)))); }
             op::FNEG => { let _ = writeln!(s, "  {}", wr(d, &format!("({} ^ 0x80000000u)", rd(a)))); }

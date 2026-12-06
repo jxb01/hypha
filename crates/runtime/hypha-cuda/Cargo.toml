@@ -15,3 +15,5 @@ hypha-core = { path = "../hypha-core" }
 
 [dev-dependencies]
 hypha-vk = { path = "../hypha-vk" }
+[target.'cfg(unix)'.dependencies]
+libloading = "0.8"

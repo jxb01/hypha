@@ -1,29 +1,26 @@
 //! Minimal NVRTC binding (runtime compile to PTX). Resolved at runtime, like the
-//! driver API, so a missing toolkit is a clean error.
+//! driver API, so a missing toolkit is a clean error instead of a link failure.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 use std::sync::OnceLock;
 
+use crate::dylib::Lib;
+
+/// Windows keeps the toolkit path (the DLL is not on PATH); Unix uses sonames.
 #[cfg(windows)]
-#[link(name = "kernel32")]
-extern "system" {
-    fn LoadLibraryA(name: *const u8) -> *mut c_void;
-    fn GetProcAddress(h: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-
-// CUDA is Windows-only in this build: on other platforms the loader is a stub,
-// so the backend reports a clean error instead of failing to link.
+const NVRTC_NAMES: &[&str] = &[
+    "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.2\\bin\\x64\\nvrtc64_130_0.dll",
+    "nvrtc64_130_0.dll",
+    "nvrtc64_120_0.dll",
+];
 #[cfg(not(windows))]
-unsafe fn LoadLibraryA(_name: *const u8) -> *mut c_void {
-    ptr::null_mut()
-}
-#[cfg(not(windows))]
-unsafe fn GetProcAddress(_h: *mut c_void, _name: *const c_char) -> *mut c_void {
-    ptr::null_mut()
-}
-
-const NVRTC_DLL: &str = "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.2\\bin\\x64\\nvrtc64_130_0.dll";
+const NVRTC_NAMES: &[&str] = &[
+    "libnvrtc.so",
+    "libnvrtc.so.13",
+    "libnvrtc.so.12",
+    "libnvrtc.so.11",
+];
 
 type CreateProgram = unsafe extern "system" fn(
     *mut *mut c_void, *const c_char, *const c_char, i32, *const *const c_char, *const *const c_char,
@@ -43,13 +40,11 @@ struct Api {
     destroy: Destroy,
 }
 
-unsafe fn sym<T: Copy>(h: *mut c_void, n: &str) -> Result<T, String> {
-    let c = CString::new(n).map_err(|_| "bad".to_string())?;
-    let p = GetProcAddress(h, c.as_ptr());
-    if p.is_null() {
-        return Err(format!("nvrtc missing {n}"));
+unsafe fn sym_impl<T: Copy>(lib: &Lib, name: &str) -> Result<T, String> {
+    match lib.sym(name) {
+        Some(p) => Ok(std::mem::transmute_copy(&p)),
+        None => Err(format!("NVRTC is missing symbol {name}")),
     }
-    Ok(std::mem::transmute_copy(&p))
 }
 
 /// NVRTC loads its builtins from the same directory by name. Loading it by
@@ -57,7 +52,7 @@ unsafe fn sym<T: Copy>(h: *mut c_void, n: &str) -> Result<T, String> {
 /// list instead of failing to find nvrtc-builtins*.dll.
 #[cfg(windows)]
 unsafe fn preload_builtins() {
-    if let Some(dir) = std::path::Path::new(NVRTC_DLL).parent() {
+    if let Some(dir) = std::path::Path::new(NVRTC_NAMES[0]).parent() {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for e in entries.flatten() {
                 let n = e.file_name();
@@ -65,7 +60,7 @@ unsafe fn preload_builtins() {
                 if n.starts_with("nvrtc-builtins64") && n.ends_with(".dll") {
                     let p = e.path();
                     if let Ok(c) = CString::new(p.to_string_lossy().as_bytes()) {
-                        LoadLibraryA(c.as_ptr() as *const u8);
+                        crate::dylib::load_raw(c.as_ptr() as *const u8);
                     }
                 }
             }
@@ -78,18 +73,15 @@ fn api() -> Result<&'static Api, String> {
     A.get_or_init(|| unsafe {
         #[cfg(windows)]
         preload_builtins();
-        let h = LoadLibraryA(CString::new(NVRTC_DLL).unwrap().as_ptr() as *const u8);
-        if h.is_null() {
-            return Err("nvrtc64_130_0.dll not found".to_string());
-        }
+        let lib = Lib::open(NVRTC_NAMES).ok_or("NVRTC not found (install the CUDA toolkit)")?;
         Ok(Api {
-            create: sym(h, "nvrtcCreateProgram")?,
-            compile: sym(h, "nvrtcCompileProgram")?,
-            ptx_size: sym(h, "nvrtcGetPTXSize")?,
-            ptx: sym(h, "nvrtcGetPTX")?,
-            log_size: sym(h, "nvrtcGetProgramLogSize")?,
-            log: sym(h, "nvrtcGetProgramLog")?,
-            destroy: sym(h, "nvrtcDestroyProgram")?,
+            create: sym_impl(&lib, "nvrtcCreateProgram")?,
+            compile: sym_impl(&lib, "nvrtcCompileProgram")?,
+            ptx_size: sym_impl(&lib, "nvrtcGetPTXSize")?,
+            ptx: sym_impl(&lib, "nvrtcGetPTX")?,
+            log_size: sym_impl(&lib, "nvrtcGetProgramLogSize")?,
+            log: sym_impl(&lib, "nvrtcGetProgramLog")?,
+            destroy: sym_impl(&lib, "nvrtcDestroyProgram")?,
         })
     })
     .as_ref()

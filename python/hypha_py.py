@@ -268,6 +268,31 @@ class Kernel:
 
         if isinstance(node, ast.Call):
             fname = node.func.id if isinstance(node.func, ast.Name) else None
+            if fname in ("f32", "i32"):
+                arg, ty, owned = self.expr(node.args[0])
+                dst = self.alloc()
+                if fname == "f32":
+                    if ty != ("i32",):
+                        raise CompileError("f32() takes an i32")
+                    self.emit(hb.fmt_a(hb.I2F, dst, arg, 0))
+                    out_ty = ("f32",)
+                else:
+                    if ty != ("f32",):
+                        raise CompileError("i32() takes an f32")
+                    self.emit(hb.fmt_a(hb.F2I, dst, arg, 0))
+                    out_ty = ("i32",)
+                if owned:
+                    self.release(arg)
+                return dst, out_ty, True
+            if fname == "exp":
+                arg, ty, owned = self.expr(node.args[0])
+                if ty != ("f32",):
+                    raise CompileError("exp takes an f32")
+                dst = self.alloc()
+                self.emit(hb.fmt_a(hb.EXP, dst, arg, 0))
+                if owned:
+                    self.release(arg)
+                return dst, ("f32",), True
             if fname in ("sqrt", "abs", "min", "max"):
                 if len(node.args) == 1:
                     arg, ty, owned = self.expr(node.args[0])

@@ -92,6 +92,9 @@ pub fn emit(v: &Verified, func: usize) -> Result<String, String> {
             op::FDIV => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("{} / {}", f32_of(&rd(a)), f32_of(&rd(b)))))); }
             op::FSQRT => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("sqrt({})", f32_of(&rd(a)))))); }
             op::FABS => { let _ = writeln!(s, "  {}", wr(d, &format!("({} & 0x7fffffffu)", rd(a)))); }
+            op::I2F => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("f32(bitcast<i32>({}))", rd(a))))); }
+            op::F2I => { let _ = writeln!(s, "  {}", wr(d, &format!("u32(i32({}))", f32_of(&rd(a))))); }
+            op::EXP => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("exp({})", f32_of(&rd(a)))))); }
             op::FNEG => { let _ = writeln!(s, "  {}", wr(d, &format!("({} ^ 0x80000000u)", rd(a)))); }
             op::FMIN => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("min({}, {})", f32_of(&rd(a)), f32_of(&rd(b)))))); }
             op::FMAX => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("max({}, {})", f32_of(&rd(a)), f32_of(&rd(b)))))); }

@@ -178,17 +178,18 @@ fn log_requires_io_and_records() {
 }
 
 #[test]
-fn atomic_add() {
+fn int_float_conversion_and_exp() {
+    // 7 -> 7.0f -> exp(7.0) = 1096.63 -> 1096 (truncation toward zero)
     let code = vec![
-        b(op::MOVI, 1, 0, 0),  // addr
-        b(op::MOVI, 2, 0, 5),  // delta
-        a(op::ATOMADD, 3, 1, 2),
-        a(op::MOV, 1, 3, 0),
+        b(op::MOVI, 1, 0, 7),
+        a(op::I2F, 2, 1, 0),
+        a(op::EXP, 3, 2, 0),
+        a(op::F2I, 4, 3, 0),
+        a(op::MOV, 1, 4, 0),
         c(op::RET, 0),
     ];
-    let (r, arena) = run_ok(code, vec![func(0, 32, 0, ir::effects::ATOMIC)], vec![]);
-    assert_eq!(r.lanes[0].ret, 0, "returns the old value");
-    assert_eq!(&arena[0..4], &5u32.to_le_bytes());
+    let (r, _) = run_ok(code, vec![func(0, 32, 0, 0)], vec![]);
+    assert_eq!(r.lanes[0].ret, 1096);
 }
 
 #[test]

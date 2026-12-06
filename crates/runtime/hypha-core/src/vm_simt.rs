@@ -132,22 +132,9 @@ fn step(l: &mut Lane, v: &Verified, cfg: &Config, lane: u32, group: u32, arena: 
             if !wr(arena, addr as usize, l.regs[d as usize]) { return Err(TRAP_OOB); }
             l.pc += 1;
         }
-        op::ATOMADD | op::ATOMCAS | op::ATOMEXCH => {
-            let addr = l.regs[a as usize] as i64;
-            if addr < 0 { return Err(TRAP_OOB); }
-            let old = match rd(arena, addr as usize) { Some(x) => x, None => return Err(TRAP_OOB) };
-            match o {
-                op::ATOMADD => { if !wr(arena, addr as usize, old.wrapping_add(l.regs[b as usize])) { return Err(TRAP_OOB); } }
-                op::ATOMEXCH => { if !wr(arena, addr as usize, l.regs[b as usize]) { return Err(TRAP_OOB); } }
-                _ => {
-                    if old == l.regs[d as usize] {
-                        if !wr(arena, addr as usize, l.regs[b as usize]) { return Err(TRAP_OOB); }
-                    }
-                }
-            }
-            set(l, old);
-            l.pc += 1;
-        }
+        op::I2F => { set(l, ((l.regs[a as usize] as i32) as f32).to_bits()); l.pc += 1; }
+        op::F2I => { set(l, (f32::from_bits(l.regs[a as usize]) as i32) as u32); l.pc += 1; }
+        op::EXP => { set(l, f32::from_bits(l.regs[a as usize]).exp().to_bits()); l.pc += 1; }
         op::LANEID => { set(l, lane); l.pc += 1; }
         op::GROUPID => { set(l, group); l.pc += 1; }
         op::LANECOUNT => { set(l, cfg.lanes); l.pc += 1; }

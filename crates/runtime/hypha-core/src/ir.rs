@@ -64,9 +64,9 @@ pub mod op {
     pub const STORE: u8 = 0x30;
     pub const LOADC: u8 = 0x31;
     pub const STOREC: u8 = 0x32;
-    pub const ATOMADD: u8 = 0x33;
-    pub const ATOMCAS: u8 = 0x34;
-    pub const ATOMEXCH: u8 = 0x35;
+    pub const I2F: u8 = 0x33;
+    pub const F2I: u8 = 0x34;
+    pub const EXP: u8 = 0x35;
     pub const COMPACT: u8 = 0x36;
     pub const SCAN: u8 = 0x37;
     pub const BALLOT: u8 = 0x38;
@@ -92,8 +92,8 @@ pub mod op {
             0x24 => "FGT", 0x25 => "FGE", 0x26 => "IF", 0x27 => "ELSE",
             0x28 => "ENDIF", 0x29 => "LOOP", 0x2A => "ENDLOOP", 0x2B => "BREAK",
             0x2C => "CONTINUE", 0x2D => "RET", 0x2E => "CALL", 0x2F => "LOAD",
-            0x30 => "STORE", 0x31 => "LOADC", 0x32 => "STOREC", 0x33 => "ATOMADD",
-            0x34 => "ATOMCAS", 0x35 => "ATOMEXCH", 0x36 => "COMPACT", 0x37 => "SCAN",
+            0x30 => "STORE", 0x31 => "LOADC", 0x32 => "STOREC", 0x33 => "I2F",
+            0x34 => "F2I", 0x35 => "EXP", 0x36 => "COMPACT", 0x37 => "SCAN",
             0x38 => "BALLOT", 0x39 => "LANEID", 0x3A => "GROUPID", 0x3B => "LANECOUNT",
             0x3C => "GROUPCOUNT", 0x3D => "CLOCK", 0x3E => "TRAP", 0x3F => "LOG",
             _ => "?",

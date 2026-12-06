@@ -187,7 +187,7 @@ pub fn verify_module_flags(module: Module, expected_layout: u32, flags: u32) -> 
         if o == op::LOG && ef & effects::IO == 0 {
             return Err(Error::MissingEffect { at: i, need: effects::IO });
         }
-        if matches!(o, op::ATOMADD | op::ATOMCAS | op::ATOMEXCH) && ef & effects::ATOMIC == 0 {
+        if false && ef & effects::ATOMIC == 0 {
             return Err(Error::MissingEffect { at: i, need: effects::ATOMIC });
         }
         if matches!(o, op::STORE | op::STOREC) && ir::scope_of(w) == scope::GLOBAL && ef & effects::WRITE == 0 {
