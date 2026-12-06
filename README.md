@@ -130,6 +130,38 @@ kernel step(p: buf<Particle>, n: i32, dt: f32, g: f32) {
 Supported: `i32` / `f32`, structs, `buf<T>` buffers, multiple kernels, functions (inlined),
 `var` / `if` / `while` / `return`, `assert`, `print`, and the cross-lane `ballot` / `compact` / `scan`.
 
+
+### A second front end, in Python
+
+`python/hypha_py.py` compiles a restricted Python subset straight to the same bytecode -
+no Rust involved, because the runtime only ever sees bytecode:
+
+```python
+class Particle(Struct):
+    px: f32
+    py: f32
+    vx: f32
+    vy: f32
+
+@kernel
+def step(p: buf(Particle), n: i32, dt: f32, g: f32):
+    i = lane_id()
+    if i >= n:
+        return
+    q = p[i]
+    q.vy = q.vy + g * dt
+    p[i] = q
+```
+
+`python python/test_particles.py` compiles this, runs the result through the C ABI (CPU) and
+the CUDA backend, and checks both against a plain Python loop:
+
+```
+python source -> 488 byte module, kernels ['step']
+python vs cpu interpreter : max diff 3.725e-09
+python vs cuda backend    : max diff 3.725e-09
+```
+
 ---
 
 ## Measured numbers

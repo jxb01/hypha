@@ -158,8 +158,44 @@ def build_module(asm, entry=0, layout_hash=0):
     for name_hash, ent, nregs, nparams, eff, lh in funcs:
         buf += struct.pack("<IIBBHI", name_hash, ent, nregs, nparams, eff, lh)
     for c in asm.consts:
-        buf += struct.pack("<BBBI", 0, 0, 0, c)
+        buf += struct.pack("<BBBBI", 0, 0, 0, 0, c)
     for w in asm.code:
+        buf += struct.pack("<I", w)
+    struct.pack_into("<I", buf, 20, _fnv_skip_hash(bytes(buf)))
+    return bytes(buf)
+
+# ---------------------------------------------------------------------------
+# Multi-kernel module assembly (used by the Python front end)
+# ---------------------------------------------------------------------------
+
+def build_multi(kernels, name_hash=0):
+    """kernels: [(Assembler, n_params, effects)] -> module bytes with N funcs."""
+    code = []
+    funcs = []
+    consts = []
+    for asm, n_params, effects in kernels:
+        asm.patch()
+        base = len(consts)
+        # remap MOVC constants into the shared pool
+        words = []
+        for w in asm.code:
+            if (w >> 26) == MOVC:
+                idx = (w & 0x1FFFFF) + base
+                w = (w & 0xFFE0_0000) | idx
+            words.append(w)
+        funcs.append((0, len(code), asm.n_regs, n_params, effects, 0))
+        code.extend(words)
+        consts.extend(asm.consts)
+
+    buf = bytearray()
+    buf += MAGIC
+    buf += struct.pack("<HHIII", VERSION, 0, 0, len(funcs), len(consts))
+    buf += b"\x00\x00\x00\x00"
+    for name_hash_, ent, nregs, nparams, eff, lh in funcs:
+        buf += struct.pack("<IIBBHI", name_hash_, ent, nregs, nparams, eff, lh)
+    for c in consts:
+        buf += struct.pack("<BBBBI", 0, 0, 0, 0, c)
+    for w in code:
         buf += struct.pack("<I", w)
     struct.pack_into("<I", buf, 20, _fnv_skip_hash(bytes(buf)))
     return bytes(buf)

@@ -122,6 +122,38 @@ kernel step(p: buf<Particle>, n: i32, dt: f32, g: f32) {
 支持：`i32` / `f32`、结构体、`buf<T>` 缓冲区、多个 kernel、函数（内联）、`var/if/while/return`、
 `assert`、`print`、以及跨 lane 的 `ballot` / `compact` / `scan`。
 
+
+### 第二个前端：Python 语法
+
+`python/hypha_py.py` 把一个受限的 Python 子集直接编译成同一份字节码——**不经过任何 Rust 代码**，
+因为运行时只认字节码：
+
+```python
+class Particle(Struct):
+    px: f32
+    py: f32
+    vx: f32
+    vy: f32
+
+@kernel
+def step(p: buf(Particle), n: i32, dt: f32, g: f32):
+    i = lane_id()
+    if i >= n:
+        return
+    q = p[i]
+    q.vy = q.vy + g * dt
+    p[i] = q
+```
+
+`python python/test_particles.py` 编译这段代码，分别通过 C ABI（CPU）和 CUDA 后端执行，
+再和一段纯 Python 循环对比：
+
+```
+python source -> 488 byte module, kernels ['step']
+python vs cpu interpreter : max diff 3.725e-09
+python vs cuda backend    : max diff 3.725e-09
+```
+
 ---
 
 ## 实测数字
