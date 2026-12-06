@@ -198,6 +198,25 @@ batched. Throughput:
 Batching is the whole story: one upload, N dispatches, one readback. At 65 536 environments
 it is a 50x difference over one-step-per-dispatch.
 
+
+### Multi-kernel pipelines
+
+An RL step is rarely one kernel: it is policy then env. A pipeline runs a plan of
+(function, repeats) pairs, so several kernels and several steps share one round trip:
+
+```python
+plan = [(policy_index, 1), (env_index, 1)]
+rt.run_pipeline(mod, arena, steps=100, plan=plan)
+```
+
+`examples/env_pipeline.py` - 4096 environments, two kernels per step, checked against a
+plain Python reference in both modes:
+
+| mode | steps/s | env-steps/s |
+|---|---|---|
+| sequential, 2 round trips per step | 1 886 | 7.7 M |
+| 100 steps per dispatch | 53 785 | **220 M** |
+
 ---
 
 ## Measured numbers

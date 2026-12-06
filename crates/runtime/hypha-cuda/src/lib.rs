@@ -261,13 +261,16 @@ impl Gpu {
     /// L1: one arena upload, N queued launches (no sync between them), one
     /// readback. This is the batching lever: the driver path is paid once,
     /// not once per launch.
-    pub fn run_batch(
+    /// Run a pipeline of kernels in one submit: a plan is a list of
+    /// (function, repeats), executed in order, for the given number of steps.
+    /// One arena upload and one readback cover the whole thing.
+    pub fn run_pipeline(
         &self,
         v: &Verified,
-        func: usize,
         cfg: &Config,
         arena: &mut [u8],
-        reps: u32,
+        steps: u32,
+        plan: &[(usize, u32)],
     ) -> Result<RunResult, String> {
         let a = api()?;
         let lanes = cfg.lanes.max(1);
@@ -282,7 +285,13 @@ impl Gpu {
                 x
             }
         };
-        let fh = self.jit_func(v, func)?;
+        let mut handles: Vec<(*mut c_void, usize, u32)> = Vec::new();
+        for (func, reps) in plan {
+            if *func >= v.module.funcs.len() {
+                return Err(format!("pipeline: no function {func}"));
+            }
+            handles.push((self.jit_func(v, *func)?, *func, (*reps).max(1)));
+        }
 
         unsafe {
             let zero: u32 = 0;
@@ -291,48 +300,52 @@ impl Gpu {
 
             let block = 64u32;
             let grid = (lanes + block - 1) / block;
-            for _ in 0..reps {
-                let mut h_code = r.code;
-                let mut h_const = r.cst;
-                let mut h_jump = r.jmp;
-                let mut h_arena = r.arena;
-                let mut h_traps = r.traps;
-                let mut h_rets = r.rets;
-                let mut h_instrs = r.instrs;
-                let mut h_log = r.log;
-                let mut h_loglen = r.loglen;
-                let mut code_len = v.module.code.len() as u32;
-                let mut entry = v.module.funcs[func].entry;
-                let mut arena_len = arena.len() as u32;
-                let mut lanes_u = lanes;
-                let mut step_limit = cfg.step_limit;
-                let mut deadline: u64 = 2_000_000_000;
-                let mut log_cap = LOG_CAP as u32;
-                let mut params: Vec<*mut c_void> = vec![
-                    &mut h_code as *mut u64 as *mut c_void,
-                    &mut code_len as *mut u32 as *mut c_void,
-                    &mut h_const as *mut u64 as *mut c_void,
-                    &mut h_jump as *mut u64 as *mut c_void,
-                    &mut entry as *mut u32 as *mut c_void,
-                    &mut h_arena as *mut u64 as *mut c_void,
-                    &mut arena_len as *mut u32 as *mut c_void,
-                    &mut lanes_u as *mut u32 as *mut c_void,
-                    &mut step_limit as *mut u64 as *mut c_void,
-                    &mut deadline as *mut u64 as *mut c_void,
-                    &mut h_traps as *mut u64 as *mut c_void,
-                    &mut h_rets as *mut u64 as *mut c_void,
-                    &mut h_instrs as *mut u64 as *mut c_void,
-                    &mut h_log as *mut u64 as *mut c_void,
-                    &mut log_cap as *mut u32 as *mut c_void,
-                    &mut h_loglen as *mut u64 as *mut c_void,
-                ];
-                ck(
-                    a,
-                    (a.launch)(fh, grid, 1, 1, block, 1, 1, 0, ptr::null_mut(), params.as_mut_ptr(), ptr::null_mut()),
-                    "cuLaunchKernel(batch)",
-                )?;
+            for _ in 0..steps.max(1) {
+                for (fh, func, reps) in handles.iter() {
+                    for _ in 0..*reps {
+                        let mut h_code = r.code;
+                        let mut h_const = r.cst;
+                        let mut h_jump = r.jmp;
+                        let mut h_arena = r.arena;
+                        let mut h_traps = r.traps;
+                        let mut h_rets = r.rets;
+                        let mut h_instrs = r.instrs;
+                        let mut h_log = r.log;
+                        let mut h_loglen = r.loglen;
+                        let mut code_len = v.module.code.len() as u32;
+                        let mut entry = v.module.funcs[*func].entry;
+                        let mut arena_len = arena.len() as u32;
+                        let mut lanes_u = lanes;
+                        let mut step_limit = cfg.step_limit;
+                        let mut deadline: u64 = 2_000_000_000;
+                        let mut log_cap = LOG_CAP as u32;
+                        let mut params: Vec<*mut c_void> = vec![
+                            &mut h_code as *mut u64 as *mut c_void,
+                            &mut code_len as *mut u32 as *mut c_void,
+                            &mut h_const as *mut u64 as *mut c_void,
+                            &mut h_jump as *mut u64 as *mut c_void,
+                            &mut entry as *mut u32 as *mut c_void,
+                            &mut h_arena as *mut u64 as *mut c_void,
+                            &mut arena_len as *mut u32 as *mut c_void,
+                            &mut lanes_u as *mut u32 as *mut c_void,
+                            &mut step_limit as *mut u64 as *mut c_void,
+                            &mut deadline as *mut u64 as *mut c_void,
+                            &mut h_traps as *mut u64 as *mut c_void,
+                            &mut h_rets as *mut u64 as *mut c_void,
+                            &mut h_instrs as *mut u64 as *mut c_void,
+                            &mut h_log as *mut u64 as *mut c_void,
+                            &mut log_cap as *mut u32 as *mut c_void,
+                            &mut h_loglen as *mut u64 as *mut c_void,
+                        ];
+                        ck(
+                            a,
+                            (a.launch)(*fh, grid, 1, 1, block, 1, 1, 0, ptr::null_mut(), params.as_mut_ptr(), ptr::null_mut()),
+                            "cuLaunchKernel(pipeline)",
+                        )?;
+                    }
+                }
             }
-            ck(a, (a.sync)(), "cuCtxSynchronize(batch)")?;
+            ck(a, (a.sync)(), "cuCtxSynchronize(pipeline)")?;
 
             ck(a, (a.dtoh)(arena.as_mut_ptr() as *mut c_void, r.arena, arena.len()), "read arena")?;
             let mut traps = vec![0u32; lanes as usize];
@@ -358,6 +371,19 @@ impl Gpu {
             Ok(out)
         }
     }
+
+    /// N repeats of one kernel: a one-entry pipeline.
+    pub fn run_batch(
+        &self,
+        v: &Verified,
+        func: usize,
+        cfg: &Config,
+        arena: &mut [u8],
+        reps: u32,
+    ) -> Result<RunResult, String> {
+        self.run_pipeline(v, cfg, arena, 1, &[(func, reps)])
+    }
+
     fn launch(&self, func_handle: *mut c_void, v: &Verified, func: usize, cfg: &Config, arena: &mut [u8]) -> Result<RunResult, String> {
         let a = api()?;
         let lanes = cfg.lanes.max(1);
@@ -540,6 +566,17 @@ impl Backend for Cuda {
             cross_lane: Support::Yes,
             lockstep: Support::Yes,
         }
+    }
+
+    fn run_pipeline(
+        &self,
+        module: &hypha_core::verify::Verified,
+        cfg: hypha_core::Config,
+        arena: &mut [u8],
+        steps: u32,
+        plan: &[(usize, u32)],
+    ) -> Result<hypha_core::RunResult, String> {
+        self.0.run_pipeline(module, &cfg, arena, steps, plan)
     }
 
     fn prepare(&self, spec: &RunSpec) -> Result<Box<dyn Prepared>, String> {

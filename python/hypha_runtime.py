@@ -67,6 +67,8 @@ def _load_lib():
     lib.hy_launch.restype = ctypes.POINTER(HyResult)
     lib.hy_launch_batch.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
     lib.hy_launch_batch.restype = ctypes.POINTER(HyResult)
+    lib.hy_launch_pipeline.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+    lib.hy_launch_pipeline.restype = ctypes.POINTER(HyResult)
     lib.hy_result_free.argtypes = [ctypes.POINTER(HyResult)]
     lib.hy_last_error.argtypes = [ctypes.c_void_p]
     lib.hy_last_error.restype = ctypes.c_char_p
@@ -130,6 +132,26 @@ class Runtime:
         res = self.lib.hy_launch_batch(self.handle, mod, func, ptr, n, reps)
         if not res:
             raise RuntimeError("batch launch failed: " + self._error())
+        out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
+        self.lib.hy_result_free(res)
+        return out
+
+    def run_pipeline(self, mod, arena, steps, plan):
+        """Run a plan of kernels: plan is [(func, repeats), ...], for `steps` steps."""
+        flat = (ctypes.c_uint32 * (len(plan) * 2))()
+        for i, (f, reps) in enumerate(plan):
+            flat[i * 2] = f
+            flat[i * 2 + 1] = reps
+        if isinstance(arena, np.ndarray):
+            ptr = arena.ctypes.data_as(ctypes.c_void_p)
+            n = arena.nbytes
+        else:
+            buf = (ctypes.c_char * len(arena)).from_buffer(arena)
+            ptr = ctypes.cast(buf, ctypes.c_void_p)
+            n = len(arena)
+        res = self.lib.hy_launch_pipeline(self.handle, mod, flat, len(plan), ptr, n, steps)
+        if not res:
+            raise RuntimeError("pipeline launch failed: " + self._error())
         out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
         self.lib.hy_result_free(res)
         return out

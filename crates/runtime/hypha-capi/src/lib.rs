@@ -235,6 +235,50 @@ pub extern "C" fn hy_launch_batch(
     }
 }
 
+/// Run a plan of kernels: plan is pairs of (function index, repeats), executed
+/// in order, for the given number of steps, with one arena upload and one
+/// readback for the whole thing.
+#[no_mangle]
+pub extern "C" fn hy_launch_pipeline(
+    rt: *mut HyRuntime,
+    m: *mut HyModule,
+    plan: *const u32,
+    plan_len: u32,
+    arena: *mut u8,
+    arena_len: usize,
+    steps: u32,
+) -> *mut HyResult {
+    if rt.is_null() || m.is_null() || (arena.is_null() && arena_len != 0) || plan.is_null() {
+        return ptr::null_mut();
+    }
+    let rt = unsafe { &mut *rt };
+    let m = unsafe { &mut *m };
+    let pairs = unsafe { slice::from_raw_parts(plan, plan_len as usize * 2) };
+    let mut parsed: Vec<(usize, u32)> = Vec::with_capacity(plan_len as usize);
+    for c in pairs.chunks(2) {
+        parsed.push((c[0] as usize, c[1].max(1)));
+    }
+    let buf = unsafe { slice::from_raw_parts_mut(arena, arena_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        rt.backend.run_pipeline(&m.verified, rt.cfg, buf, steps, &parsed)
+    }));
+    match res {
+        Ok(Ok(r)) => {
+            let traps = r.lanes.iter().filter(|l| l.trap.is_some()).count() as u32;
+            let ret0 = r.lanes.first().map(|l| l.ret).unwrap_or(0);
+            Box::into_raw(Box::new(HyResult {
+                size: std::mem::size_of::<HyResult>() as u32,
+                total_instrs: r.total_instrs,
+                traps,
+                ret0,
+                log_len: r.log.len() as u32,
+            }))
+        }
+        Err(_) => { set_err(rt, HY_E_PANIC, "panic inside backend"); ptr::null_mut() }
+        Ok(Err(e)) => { set_err(rt, HY_E_ARG, &format!("run_pipeline: {e}")); ptr::null_mut() }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn hy_result_free(r: *mut HyResult) {
     if r.is_null() { return; }

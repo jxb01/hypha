@@ -63,6 +63,27 @@ pub trait Prepared {
 pub trait Backend {
     fn caps(&self) -> Caps;
     fn prepare(&self, spec: &RunSpec) -> Result<Box<dyn Prepared>, String>;
+
+    /// Run a plan (function, repeats) in order, `steps` times over one arena.
+    /// The default is sequential; backends that can submit the whole plan in
+    /// one go override it and pay the round trip once.
+    fn run_pipeline(
+        &self,
+        module: &Verified,
+        cfg: Config,
+        arena: &mut [u8],
+        steps: u32,
+        plan: &[(usize, u32)],
+    ) -> Result<RunResult, String> {
+        let mut out = RunResult::default();
+        for _ in 0..steps.max(1) {
+            for (func, reps) in plan {
+                let mut p = self.prepare(&RunSpec { module, func: *func, cfg })?;
+                out = p.run_batch(arena, (*reps).max(1))?;
+            }
+        }
+        Ok(out)
+    }
 }
 
 // ---------------------------------------------------------------------------
