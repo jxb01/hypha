@@ -1,5 +1,8 @@
 # Hypha
 
+[![CI](https://github.com/jxb01/hypha/actions/workflows/ci.yml/badge.svg)](https://github.com/jxb01/hypha/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 > 一个跑在 GPU 上的字节码运行时：代码常驻显存，改一行热更新，CUDA 与 Vulkan 共用同一份字节码。
 
 Hypha 把「怎么跑」和「跑什么」彻底分开：编译器产出一段 32 位定长字节码，运行时把它上传进显存，
@@ -27,16 +30,19 @@ cargo build --release
 # 看一下一个程序编译成什么
 cargo run -q -p hypha-cli -- check examples/particles.hy
 
-# 跑一次，数据从文件进、结果写到文件
-cargo run -q -p hypha-cli -- run examples/scale.hy \
-          --lanes 16 --arena 256 --in demo/in.bin --save demo/out.bin --dump 4
+# 跑一次，看结果
+cargo run -q -p hypha-cli -- run examples/counter.hy --lanes 256 --arena 1024 --dump 4
 
 # 开一个窗口，粒子在跑；此时改 examples/particles.hy 并保存 -> 立刻生效
 cargo run -q --release -p hypha-cli -- window examples/particles.hy \
           --lanes 4000 --arg dt=0.016 --arg g=0.6
 
-# 不开窗口，只在终端看帧率和数据
+# 不开窗口，只在终端看帧率和数据；此时改 examples/counter.hy 并保存 -> 立刻生效
 cargo run -q -p hypha-cli -- watch examples/counter.hy --lanes 256 --seconds 9
+
+# 数据从文件进、结果写到文件（--in 的文件需要自己准备，格式是原始 f32 数组）
+cargo run -q -p hypha-cli -- run examples/scale.hy \
+          --lanes 16 --arena 256 --in demo/in.bin --save demo/out.bin --dump 4
 ```
 
 ---
