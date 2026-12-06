@@ -200,6 +200,13 @@ class Kernel:
             return entry[1], entry[2], False
 
         if isinstance(node, ast.Attribute):
+            # buf[i].field  -> direct field access on a struct buffer
+            if isinstance(node.value, ast.Subscript) and isinstance(node.value.value, ast.Name):
+                addr, fty = self.address(node.value.value.id, node.value.slice, node.attr)
+                dst = self.alloc()
+                self.emit(hb.fmt_d(hb.LOAD, dst, addr, SCOPE_GLOBAL, 0))
+                self.release(addr)
+                return dst, fty, True
             # q.field  where q is a struct value
             inner = node.value
             if isinstance(inner, ast.Name):
@@ -261,6 +268,28 @@ class Kernel:
 
         if isinstance(node, ast.Call):
             fname = node.func.id if isinstance(node.func, ast.Name) else None
+            if fname in ("sqrt", "abs", "min", "max"):
+                if len(node.args) == 1:
+                    arg, ty, owned = self.expr(node.args[0])
+                    if ty != ("f32",):
+                        raise CompileError("%s takes an f32" % fname)
+                    dst = self.alloc()
+                    self.emit(hb.fmt_a({"sqrt": hb.FSQRT, "abs": hb.FABS}.get(fname, hb.FSQRT), dst, arg, 0))
+                    if owned:
+                        self.release(arg)
+                    return dst, ("f32",), True
+                if len(node.args) == 2:
+                    lft, lt, lown = self.expr(node.args[0])
+                    rgt, rt, rown = self.expr(node.args[1])
+                    if lt != ("f32",) or rt != ("f32",):
+                        raise CompileError("%s takes f32 operands" % fname)
+                    dst = self.alloc()
+                    self.emit(hb.fmt_a(hb.FMIN if fname == "min" else hb.FMAX, dst, lft, rgt))
+                    if lown:
+                        self.release(lft)
+                    if rown:
+                        self.release(rgt)
+                    return dst, ("f32",), True
             if fname == "lane_id":
                 dst = self.alloc()
                 self.emit(hb.fmt_a(hb.LANEID, dst, 0, 0))
@@ -453,6 +482,21 @@ class Kernel:
             self.emit(hb.fmt_a(hb.MOV, entry[1], reg, 0))
             if owned:
                 self.release(reg)
+            return
+
+        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Subscript):
+            inner = target.value
+            if not isinstance(inner.value, ast.Name):
+                raise CompileError("unsupported field store target")
+            addr, fty = self.address(inner.value.id, inner.slice, target.attr)
+            reg, ty, owned = self.expr(value)
+            if ty != fty:
+                raise CompileError("field store type mismatch")
+            self.emit(hb.fmt_d(hb.STORE, reg, addr, SCOPE_GLOBAL, 0))
+            self.asm.effects |= hb.EF_WRITE
+            if owned:
+                self.release(reg)
+            self.release(addr)
             return
 
         if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
