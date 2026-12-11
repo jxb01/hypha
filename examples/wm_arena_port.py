@@ -247,6 +247,32 @@ def bench(n=8192, steps=400, backend="cuda"):
           % (backend, n, steps, dt, n * steps / dt / 1e6))
 
 
+def bench_resident(n=8192, steps=400):
+    """Same run, but the arena stays in device memory (no per-step copy)."""
+    import torch
+    a, arena = make_arena(n, steps + 1)
+    init_state(a, arena, n)
+    blob, names = hypha_py.compile_source(open(__file__, encoding="utf-8").read())
+    rt = Runtime(backend="cuda", lanes=n, shared=True)
+    mod = rt.load(blob)
+    idx = names.index("arena_step")
+
+    dev = torch.zeros(len(arena), dtype=torch.uint8, device="cuda")
+    dev.copy_(torch.from_numpy(np.frombuffer(bytes(arena), dtype=np.uint8)))
+    t_off = PARAMS.index("t") * 4
+    t_val = torch.zeros(1, dtype=torch.int32, device="cuda")
+
+    rt.run_resident(mod, dev.data_ptr(), dev.numel(), 1, [(idx, 1)])
+    t0 = time.perf_counter()
+    for t in range(steps):
+        t_val[0] = t
+        dev[t_off:t_off + 4] = t_val.view(torch.uint8)
+        rt.run_resident(mod, dev.data_ptr(), dev.numel(), 1, [(idx, 1)])
+    dt = time.perf_counter() - t0
+    print("resident : cuda, %d lanes x %d steps in %.2f s -> %.1f M lane-steps/s"
+          % (n, steps, dt, n * steps / dt / 1e6))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -254,12 +280,15 @@ def main():
     ap.add_argument("--envs", type=int, default=8192)
     ap.add_argument("--steps", type=int, default=400)
     ap.add_argument("--backend", default="cpu")
+    ap.add_argument("--resident", action="store_true")
     args = ap.parse_args()
     ok = True
     if args.check or not args.bench:
         ok = check(backend=args.backend) and ok
     if args.bench:
         bench(args.envs, args.steps, "cuda")
+    if args.resident:
+        bench_resident(args.envs, args.steps)
     return 0 if ok else 1
 
 
