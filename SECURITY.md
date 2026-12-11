@@ -1,5 +1,8 @@
 # 安全与风险
 
+> 完整的威胁模型、15 个对抗用例的实测结果、以及给沙箱使用者的建议，见
+> [docs/SECURITY.md](docs/SECURITY.md)。复现：`python python/security_probe.py`。
+
 ## 这台项目会直接操作 GPU
 
 * Tier-0 解释器会运行任意字节码。**验证器会拒绝越界、未定义寄存器、非结构化跳转、递归调用**，但
