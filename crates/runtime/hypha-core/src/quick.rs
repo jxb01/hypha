@@ -107,7 +107,7 @@ pub fn build(v: &Verified, fuse: bool) -> Program {
         if fuse && i + 1 < code.len() && !is_target[i + 1] {
             let n1 = decode(code[i + 1]);
             // LOAD x,[base+off] ; ALU op dst, x, z   ->  F_LOADALU dst,[base+off] alu z
-            if d.op == op::LOAD && n1.op != op::CALL {
+            if d.op == op::LOAD {
                 if let Some(_) = alu(n1.op, 0, 0) {
                     if n1.a == d.dst && d.dst != 0 {
                         // optional 3 -> 1: ... then STORE [base+off], dst
@@ -306,17 +306,17 @@ fn run_lane(
                     pc = rpc;
                 } else { ret = regs[1]; break; }
             }
-            op::CALL => {
-                let t = d.target as usize;
-                if t >= funcs.len() { trap = Some(Error::Trap(TRAP_PC)); break; }
-                if stack.len() >= 64 { trap = Some(Error::Trap(TRAP_STACK)); break; }
-                let n = funcs[t].n_params as usize;
-                let mut saved = [0u32; 31];
-                saved.copy_from_slice(&regs[1..32]);
-                stack.push((pc + 1, saved));
-                for r in regs.iter_mut().skip(1) { *r = 0; }
-                for i in 0..n { regs[1 + i] = saved[i]; }
-                pc = *(p.map.get(funcs[t].entry as usize).unwrap_or(&0)) as usize;
+            op::FUN => {
+                let f = (d.imm as u32) & 0x7FF;
+                let x = f32::from_bits(regs[d.a as usize]);
+                let r = match f {
+                    0 => x.sin(),
+                    1 => x.cos(),
+                    2 => x.atan2(f32::from_bits(regs[d.b as usize])),
+                    _ => x,
+                };
+                set!(d.dst, r.to_bits());
+                pc += 1;
             }
             op::LOAD | op::LOADC => {
                 match adr!(d.a, d.off) {

@@ -90,6 +90,16 @@ pub fn emit(v: &Verified, func: usize) -> Result<String, String> {
             op::FDIV => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(__uint_as_float({}) / __uint_as_float({}))", rd(a), rd(b)))); }
             op::I2F => { let t = format!("__float_as_uint((float)(int){})", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
             op::F2I => { let t = format!("(unsigned)(int)__uint_as_float({})", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
+            op::FUN => {
+                let f = ir::fun_of(w);
+                let t = match f {
+                    0 => format!("__float_as_uint(sinf(__uint_as_float({})))", rd(a)),
+                    1 => format!("__float_as_uint(cosf(__uint_as_float({})))", rd(a)),
+                    2 => format!("__float_as_uint(atan2f(__uint_as_float({}), __uint_as_float({})))", rd(a), rd(b)),
+                    _ => format!("{}", rd(a)),
+                };
+                let _ = writeln!(s, "  {}", wr(d, &t));
+            }
             op::EXP => { let t = format!("__float_as_uint(expf(__uint_as_float({})))", rd(a)); let _ = writeln!(s, "  {}", wr(d, &t)); }
             op::FSQRT => { let _ = writeln!(s, "  {}", wr(d, &format!("__float_as_uint(sqrtf(__uint_as_float({})))", rd(a)))); }
             op::FABS => { let _ = writeln!(s, "  {}", wr(d, &format!("({} & 0x7fffffffu)", rd(a)))); }

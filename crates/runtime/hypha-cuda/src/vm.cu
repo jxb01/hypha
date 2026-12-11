@@ -144,6 +144,8 @@ extern "C" __global__ void hy_vm_run(
     case 0x33: r[d] = __float_as_uint((float)(int)r[a]); pc++; break;            // I2F
     case 0x34: r[d] = (unsigned)(int)__uint_as_float(r[a]); pc++; break;         // F2I
     case 0x35: r[d] = __float_as_uint(expf(__uint_as_float(r[a]))); pc++; break; // EXP
+    case 0x2E: { unsigned hf = w & 0x7FFu; float hx = __uint_as_float(r[a]); float hy = __uint_as_float(r[b]);
+                 r[d] = __float_as_uint(hf == 0u ? sinf(hx) : (hf == 1u ? cosf(hx) : (hf == 2u ? atan2f(hx, hy) : hx))); pc++; break; } // FUN
         case 0x18: r[d] = __float_as_uint(fminf(__uint_as_float(r[a]), __uint_as_float(r[b]))); pc++; break;
         case 0x19: r[d] = __float_as_uint(fmaxf(__uint_as_float(r[a]), __uint_as_float(r[b]))); pc++; break;
         case 0x1A: aux = (r[a] == r[b]); pc++; break;
@@ -274,6 +276,8 @@ extern "C" __global__ void hy_vm_run_fast(
     case 0x33: r[d] = __float_as_uint((float)(int)r[a]); pc++; break;            // I2F
     case 0x34: r[d] = (unsigned)(int)__uint_as_float(r[a]); pc++; break;         // F2I
     case 0x35: r[d] = __float_as_uint(expf(__uint_as_float(r[a]))); pc++; break; // EXP
+    case 0x2E: { unsigned hf = w & 0x7FFu; float hx = __uint_as_float(r[a]); float hy = __uint_as_float(r[b]);
+                 r[d] = __float_as_uint(hf == 0u ? sinf(hx) : (hf == 1u ? cosf(hx) : (hf == 2u ? atan2f(hx, hy) : hx))); pc++; break; } // FUN
         case 0x18: r[d] = __float_as_uint(fminf(__uint_as_float(r[a]), __uint_as_float(r[b]))); pc++; break;
         case 0x19: r[d] = __float_as_uint(fmaxf(__uint_as_float(r[a]), __uint_as_float(r[b]))); pc++; break;
         case 0x1A: aux = (r[a] == r[b]); pc++; break;

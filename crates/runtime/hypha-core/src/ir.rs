@@ -59,7 +59,7 @@ pub mod op {
     pub const BREAK: u8 = 0x2B;
     pub const CONTINUE: u8 = 0x2C;
     pub const RET: u8 = 0x2D;
-    pub const CALL: u8 = 0x2E;
+    pub const FUN: u8 = 0x2E;
     pub const LOAD: u8 = 0x2F;
     pub const STORE: u8 = 0x30;
     pub const LOADC: u8 = 0x31;
@@ -91,7 +91,7 @@ pub mod op {
             0x20 => "FEQ", 0x21 => "FNE", 0x22 => "FLT", 0x23 => "FLE",
             0x24 => "FGT", 0x25 => "FGE", 0x26 => "IF", 0x27 => "ELSE",
             0x28 => "ENDIF", 0x29 => "LOOP", 0x2A => "ENDLOOP", 0x2B => "BREAK",
-            0x2C => "CONTINUE", 0x2D => "RET", 0x2E => "CALL", 0x2F => "LOAD",
+            0x2C => "CONTINUE", 0x2D => "RET", 0x2E => "FUN", 0x2F => "LOAD",
             0x30 => "STORE", 0x31 => "LOADC", 0x32 => "STOREC", 0x33 => "I2F",
             0x34 => "F2I", 0x35 => "EXP", 0x36 => "COMPACT", 0x37 => "SCAN",
             0x38 => "BALLOT", 0x39 => "LANEID", 0x3A => "GROUPID", 0x3B => "LANECOUNT",
@@ -148,6 +148,9 @@ pub fn scope_of(w: u32) -> u8 { ((w >> 12) & 15) as u8 }
 pub fn off_of(w: u32) -> i16 { ((w & 0x0FFF) as u16 as i16) << 4 >> 4 }
 pub fn idx_of(w: u32) -> u32 { w & 0x001F_FFFF }
 
+/// Transcendental selector for `FUN` (stored in the spare low bits).
+pub fn fun_of(w: u32) -> usize { (w & 0x7FF) as usize }
+
 /// Which operand shape an opcode uses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fmt { A, B, C, D, E, None }
@@ -157,7 +160,7 @@ pub fn fmt(op: u8) -> Fmt {
     match op {
         MOVI | ADDI | TRAP => Fmt::B,
         MOVC => Fmt::E,
-        IF | ELSE | ENDIF | LOOP | ENDLOOP | BREAK | CONTINUE | CALL => Fmt::C,
+        IF | ELSE | ENDIF | LOOP | ENDLOOP | BREAK | CONTINUE => Fmt::C,
         LOAD | STORE | LOADC | STOREC => Fmt::D,
         RET | LANEID | GROUPID | LANECOUNT | GROUPCOUNT | CLOCK => Fmt::None,
         _ => Fmt::A,

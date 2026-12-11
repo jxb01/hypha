@@ -141,7 +141,18 @@ fn step(l: &mut Lane, v: &Verified, cfg: &Config, lane: u32, group: u32, arena: 
         op::GROUPCOUNT => { set(l, cfg.groups); l.pc += 1; }
         op::CLOCK => { set(l, l.instrs as u32); l.pc += 1; }
         op::TRAP => { return Err(imm); }
-        op::CALL => { return Err(TRAP_STACK); }
+        op::FUN => {
+            let f = ir::fun_of(w) as u32;
+            let x = f32::from_bits(l.regs[a as usize]);
+            let r = match f {
+                0 => x.sin(),
+                1 => x.cos(),
+                2 => x.atan2(f32::from_bits(l.regs[b as usize])),
+                _ => x,
+            };
+            set(l, r.to_bits());
+            l.pc += 1;
+        }
         _ => return Err(TRAP_PC),
     }
     Ok(())

@@ -159,7 +159,7 @@ pub fn verify_module_flags(module: Module, expected_layout: u32, flags: u32) -> 
             Fmt::C => {
                 let t = ir::target_of(w);
                 match o {
-                    op::CALL => { if t as usize >= module.funcs.len() { return Err(Error::BadOpcode { at: i, op: o }); } }
+        
                     op::IF | op::ELSE | op::ENDIF | op::LOOP | op::ENDLOOP | op::BREAK | op::CONTINUE => {
                         if t as usize >= code.len() { return Err(Error::BadOpcode { at: i, op: o }); }
                     }
@@ -253,38 +253,7 @@ pub fn verify_module_flags(module: Module, expected_layout: u32, flags: u32) -> 
         }
     }
 
-    // ---- no recursion ---------------------------------------------------------
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); module.funcs.len()];
-    for i in 0..code.len() {
-        let w = code[i];
-        if ir::op_of(w) == op::CALL {
-            let fi = (0..module.funcs.len())
-                .find(|&k| extents[k].0 <= i && i < extents[k].1)
-                .ok_or(Error::BadFuncEntry { func: 0 })?;
-            adj[fi].push(ir::target_of(w) as usize);
-        }
-    }
-    // 0 = white, 1 = grey, 2 = black
-    let mut color = vec![0u8; module.funcs.len()];
-    for root in 0..module.funcs.len() {
-        if color[root] != 0 { continue; }
-        color[root] = 1;
-        // iterative DFS: (node, child cursor)
-        let mut st: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some((n, k)) = st.pop() {
-            if k < adj[n].len() {
-                st.push((n, k + 1));
-                let m = adj[n][k];
-                match color[m] {
-                    0 => { color[m] = 1; st.push((m, 0)); }
-                    1 => return Err(Error::RecursiveCall { from: n, to: m }),
-                    _ => {}
-                }
-            } else {
-                color[n] = 2;
-            }
-        }
-    }
+    // There is no CALL: functions are inlined, so recursion cannot be expressed.
 
     Ok(Verified { module, jump, safepoints, extents })
 }

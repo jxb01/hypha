@@ -72,7 +72,7 @@ r0..r31   每 lane 32 个 32-bit 通用寄存器
 | 分支 | `IF aux` / `ELSE` / `ENDIF` | 块结构 |
 | | `LOOP` / `ENDLOOP` / `BREAK` / `CONTINUE` | 块结构 |
 | | `RET` | |
-| 调用 | `CALL fidx` | 只允许调用**标记为非递归**的函数 |
+| 超越函数 | `FUN f dst, src, x` | f=0 sin, 1 cos, 2 atan2(src, x)。选择子存在低 11 位 |
 | 访存 | `LOAD.B dst, [base + off]` | base 是句柄寄存器 |
 | | `STORE.B [base + off], src` | |
 | | `LOAD.C / STORE.C` | 带边界检查（checked 模式） |

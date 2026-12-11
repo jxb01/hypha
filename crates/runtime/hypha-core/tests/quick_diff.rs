@@ -85,19 +85,6 @@ fn loop_and_branch_targets_survive_fusion() {
     diff(m(code, vec![f(0, 32, 0, 0)], vec![]), 1);
 }
 
-#[test]
-fn call_graph_matches() {
-    let code = vec![
-        b(op::MOVI, 1, 0, 7),
-        c(op::CALL, 1),
-        c(op::RET, 0),
-        d(op::LOAD, 4, 1, scope::LANE, 0),
-        b(op::ADDI, 4, 4, 35),
-        a(op::MOV, 1, 4, 0),
-        c(op::RET, 0),
-    ];
-    diff(m(code, vec![f(0, 32, 0, 0), f(3, 32, 1, 0)], vec![]), 1);
-}
 
 #[test]
 fn lanes_and_log_match() {

@@ -284,6 +284,27 @@ class Kernel:
                 if owned:
                     self.release(arg)
                 return dst, out_ty, True
+            if fname in ("sin", "cos"):
+                arg, ty, owned = self.expr(node.args[0])
+                if ty != ("f32",):
+                    raise CompileError("%s takes an f32" % fname)
+                dst = self.alloc()
+                self.emit(hb.fmt_a(hb.FUN, dst, arg, 0) | (0 if fname == "sin" else 1))
+                if owned:
+                    self.release(arg)
+                return dst, ("f32",), True
+            if fname == "atan2":
+                y, yty, yown = self.expr(node.args[0])
+                x, xty, xown = self.expr(node.args[1])
+                if yty != ("f32",) or xty != ("f32",):
+                    raise CompileError("atan2 takes f32 operands")
+                dst = self.alloc()
+                self.emit(hb.fmt_a(hb.FUN, dst, y, x) | 2)
+                if yown:
+                    self.release(y)
+                if xown:
+                    self.release(x)
+                return dst, ("f32",), True
             if fname == "exp":
                 arg, ty, owned = self.expr(node.args[0])
                 if ty != ("f32",):

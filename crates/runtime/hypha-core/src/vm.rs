@@ -179,17 +179,17 @@ fn run_lane(
                     break;
                 }
             }
-            op::CALL => {
-                let t = ir::target_of(w) as usize;
-                if t >= funcs.len() { trap = Some(Error::Trap(TRAP_PC)); break; }
-                if stack.len() >= 64 { trap = Some(Error::Trap(TRAP_STACK)); break; }
-                let n = funcs[t].n_params as usize;
-                let mut saved = [0u32; 31];
-                saved.copy_from_slice(&regs[1..32]);
-                stack.push((pc + 1, saved));
-                for r in regs.iter_mut().skip(1) { *r = 0; }
-                for i in 0..n { regs[1 + i] = saved[i]; }
-                pc = funcs[t].entry as usize;
+            op::FUN => {
+                let f = ir::fun_of(w) as u32;
+                let x = f32::from_bits(regs[ra as usize]);
+                let r = match f {
+                    0 => x.sin(),
+                    1 => x.cos(),
+                    2 => x.atan2(f32::from_bits(regs[rb as usize])),
+                    _ => x,
+                };
+                set!(dst, r.to_bits());
+                pc += 1;
             }
             op::LOAD | op::LOADC => {
                 match addr!(ra, ir::off_of(w)) {

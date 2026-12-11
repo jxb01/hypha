@@ -94,6 +94,16 @@ pub fn emit(v: &Verified, func: usize) -> Result<String, String> {
             op::FABS => { let _ = writeln!(s, "  {}", wr(d, &format!("({} & 0x7fffffffu)", rd(a)))); }
             op::I2F => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("f32(bitcast<i32>({}))", rd(a))))); }
             op::F2I => { let _ = writeln!(s, "  {}", wr(d, &format!("u32(i32({}))", f32_of(&rd(a))))); }
+            op::FUN => {
+                let f = ir::fun_of(w);
+                let expr = match f {
+                    0 => u32_of(&format!("sin({})", f32_of(&rd(a)))),
+                    1 => u32_of(&format!("cos({})", f32_of(&rd(a)))),
+                    2 => u32_of(&format!("atan2({}, {})", f32_of(&rd(a)), f32_of(&rd(b)))),
+                    _ => rd(a).to_string(),
+                };
+                let _ = writeln!(s, "  {}", wr(d, &expr));
+            }
             op::EXP => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("exp({})", f32_of(&rd(a)))))); }
             op::FNEG => { let _ = writeln!(s, "  {}", wr(d, &format!("({} ^ 0x80000000u)", rd(a)))); }
             op::FMIN => { let _ = writeln!(s, "  {}", wr(d, &u32_of(&format!("min({}, {})", f32_of(&rd(a)), f32_of(&rd(b)))))); }

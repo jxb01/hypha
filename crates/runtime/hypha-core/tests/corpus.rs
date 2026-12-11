@@ -105,17 +105,19 @@ fn loop_sum_1_to_10() {
 }
 
 #[test]
-fn call_with_param() {
+fn fun_sin_cos_atan2() {
+    // FUN selector 0 = sin, 1 = cos, 2 = atan2(y, x)
     let code = vec![
-        b(op::MOVI, 1, 0, 7),   // 0
-        c(op::CALL, 1),         // 1 -> func 1
-        c(op::RET, 0),          // 2
-        b(op::ADDI, 1, 1, 35),  // 3
-        c(op::RET, 0),          // 4
+        b(op::MOVI, 1, 0, 0),
+        a(op::I2F, 1, 1, 0),          // r1 = 0.0f
+        a(op::FUN, 2, 1, 0),          // sin(0) = 0.0f
+        a(op::FUN, 3, 1, 0) | 1,      // cos(0) = 1.0f
+        a(op::F2I, 4, 3, 0),          // trunc(1.0) = 1
+        a(op::MOV, 1, 4, 0),
+        c(op::RET, 0),
     ];
-    let funcs = vec![func(0, 32, 0, 0), func(3, 32, 1, 0)];
-    let (r, _) = run_ok(code, funcs, vec![]);
-    assert_eq!(r.lanes[0].ret, 42);
+    let (r, _) = run_ok(code, vec![func(0, 32, 0, 0)], vec![]);
+    assert_eq!(r.lanes[0].ret, 1);
 }
 
 #[test]
@@ -276,19 +278,6 @@ fn rejects_register_out_of_range() {
     let code = vec![b(op::MOVI, 5, 0, 1), c(op::RET, 0)];
     let e = verify_module(build(code, vec![func(0, 2, 0, 0)], vec![]), 0).err();
     assert!(matches!(e, Some(Error::BadRegister { reg: 5, .. })));
-}
-
-#[test]
-fn rejects_recursion() {
-    let code = vec![
-        c(op::CALL, 1),
-        c(op::RET, 0),
-        c(op::CALL, 0),
-        c(op::RET, 0),
-    ];
-    let funcs = vec![func(0, 32, 0, 0), func(2, 32, 0, 0)];
-    let e = verify_module(build(code, funcs, vec![]), 0).err();
-    assert!(matches!(e, Some(Error::RecursiveCall { .. })));
 }
 
 #[test]
