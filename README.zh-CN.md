@@ -398,6 +398,7 @@ examples/             可运行的 .hy 程序
 | [docs/PORTABILITY.md](docs/PORTABILITY.md) | 平台矩阵、能力表 |
 | [docs/VULKAN.md](docs/VULKAN.md) | Vulkan 后端实现记录（含真机数据） |
 | [docs/EMBEDDING.md](docs/EMBEDDING.md) | C ABI 与 Python 嵌入示例 |
+| [docs/WM_ARENA.md](docs/WM_ARENA.md) | 一次真实移植：相对 NumPy 220×，以及两个关键杠杆 |
 
 ---
 

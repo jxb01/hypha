@@ -419,6 +419,7 @@ examples/             runnable .hy programs
 | [docs/PORTABILITY.md](docs/PORTABILITY.md) | platform matrix, capability table |
 | [docs/VULKAN.md](docs/VULKAN.md) | Vulkan backend notes (incl. real-device data) |
 | [docs/EMBEDDING.md](docs/EMBEDDING.md) | C ABI and Python embedding example |
+| [docs/WM_ARENA.md](docs/WM_ARENA.md) | a real port: 220x over NumPy, and the two levers that got there |
 
 ---
 
