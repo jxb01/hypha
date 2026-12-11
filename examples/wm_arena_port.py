@@ -46,93 +46,91 @@ class Env(hypha_py.Struct):
 def arena_step(env: hypha_py.buf(Env), obs: hypha_py.buf(hypha_py.f32),
                dlt: hypha_py.buf(hypha_py.f32), noise: hypha_py.buf(hypha_py.f32),
                act: hypha_py.buf(hypha_py.i32), n: hypha_py.i32,
-               t: hypha_py.i32, theta: hypha_py.f32):
+               t0: hypha_py.i32, k: hypha_py.i32, theta: hypha_py.f32):
     i = lane_id()
     if i >= n:
         return
-    rx = env[i].pbx - env[i].pax
-    ry = env[i].pby - env[i].pay
-    env[i].rx = rx
-    env[i].ry = ry
-    a = act[t * n + i]
+    s = 0
+    while s < k:
+        t = t0 + s
+        rx = env[i].pbx - env[i].pax
+        ry = env[i].pby - env[i].pay
+        env[i].rx = rx
+        env[i].ry = ry
+        a = act[t * n + i]
 
-    # observation: 4 continuous + one hot action
-    ni = (t * n + i) * 2
-    obs[i * 7 + 0] = rx * 2.0 + noise[ni] * 0.04
-    obs[i * 7 + 1] = ry * 2.0 + noise[ni + 1] * 0.04
-    obs[i * 7 + 2] = sin(env[i].psi)
-    obs[i * 7 + 3] = cos(env[i].psi)
-    obs[i * 7 + 4] = 0.0
-    obs[i * 7 + 5] = 0.0
-    obs[i * 7 + 6] = 0.0
-    if a == -1:
-        obs[i * 7 + 4] = 1.0
-    if a == 0:
-        obs[i * 7 + 5] = 1.0
-    if a == 1:
-        obs[i * 7 + 6] = 1.0
+        ni = (t * n + i) * 2
+        obs[i * 7 + 0] = rx * 2.0 + noise[ni] * 0.04
+        obs[i * 7 + 1] = ry * 2.0 + noise[ni + 1] * 0.04
+        obs[i * 7 + 2] = sin(env[i].psi)
+        obs[i * 7 + 3] = cos(env[i].psi)
+        obs[i * 7 + 4] = 0.0
+        obs[i * 7 + 5] = 0.0
+        obs[i * 7 + 6] = 0.0
+        if a == -1:
+            obs[i * 7 + 4] = 1.0
+        if a == 0:
+            obs[i * 7 + 5] = 1.0
+        if a == 1:
+            obs[i * 7 + 6] = 1.0
 
-    # agent
-    env[i].psi = env[i].psi + 0.30 * f32(a)
-    env[i].pax = env[i].pax + 0.035 * cos(env[i].psi)
-    env[i].pay = env[i].pay + 0.035 * sin(env[i].psi)
+        env[i].psi = env[i].psi + 0.30 * f32(a)
+        env[i].pax = env[i].pax + 0.035 * cos(env[i].psi)
+        env[i].pay = env[i].pay + 0.035 * sin(env[i].psi)
 
-    # opponent: only applies theta inside the dodge radius
-    dx = env[i].pbx - env[i].pax
-    dy = env[i].pby - env[i].pay
-    d = sqrt(dx * dx + dy * dy)
-    trig = 0
-    if d < 0.30:
-        if env[i].cd <= 0:
-            trig = 1
-    bias = 0.0
-    if trig == 1:
-        bias = theta
-    # wrap(atan2(dy, dx) + bias - phi) into [-pi, pi)
-    w = atan2(dy, dx) + bias - env[i].phi
-    while w >= 3.14159265:
-        w = w - 6.28318531
-    while w < -3.14159265:
-        w = w + 6.28318531
-    env[i].phi = env[i].phi + 0.35 * w
-    if trig == 1:
-        env[i].cd = 10
-    else:
-        env[i].cd = env[i].cd - 1
-        if env[i].cd < 0:
-            env[i].cd = 0
+        dx = env[i].pbx - env[i].pax
+        dy = env[i].pby - env[i].pay
+        d = sqrt(dx * dx + dy * dy)
+        trig = 0
+        if d < 0.30:
+            if env[i].cd <= 0:
+                trig = 1
+        bias = 0.0
+        if trig == 1:
+            bias = theta
+        w = atan2(dy, dx) + bias - env[i].phi
+        while w >= 3.14159265:
+            w = w - 6.28318531
+        while w < -3.14159265:
+            w = w + 6.28318531
+        env[i].phi = env[i].phi + 0.35 * w
+        if trig == 1:
+            env[i].cd = 10
+        else:
+            env[i].cd = env[i].cd - 1
+            if env[i].cd < 0:
+                env[i].cd = 0
 
-    env[i].pbx = env[i].pbx + 0.028 * cos(env[i].phi)
-    env[i].pby = env[i].pby + 0.028 * sin(env[i].phi)
+        env[i].pbx = env[i].pbx + 0.028 * cos(env[i].phi)
+        env[i].pby = env[i].pby + 0.028 * sin(env[i].phi)
 
-    # bounce: x then y, agent position only
-    if env[i].pax > 1.0:
-        env[i].pax = 2.0 - env[i].pax
-    if env[i].pax < -1.0:
-        env[i].pax = -2.0 - env[i].pax
-    if env[i].pay > 1.0:
-        env[i].pay = 2.0 - env[i].pay
-    if env[i].pay < -1.0:
-        env[i].pay = -2.0 - env[i].pay
-    # opponent: position and heading
-    if env[i].pbx > 1.0:
-        env[i].pbx = 2.0 - env[i].pbx
-        env[i].phi = 3.14159265 - env[i].phi
-    if env[i].pbx < -1.0:
-        env[i].pbx = -2.0 - env[i].pbx
-        env[i].phi = 3.14159265 - env[i].phi
-    if env[i].pby > 1.0:
-        env[i].pby = 2.0 - env[i].pby
-        env[i].phi = 0.0 - env[i].phi
-    if env[i].pby < -1.0:
-        env[i].pby = -2.0 - env[i].pby
-        env[i].phi = 0.0 - env[i].phi
+        if env[i].pax > 1.0:
+            env[i].pax = 2.0 - env[i].pax
+        if env[i].pax < -1.0:
+            env[i].pax = -2.0 - env[i].pax
+        if env[i].pay > 1.0:
+            env[i].pay = 2.0 - env[i].pay
+        if env[i].pay < -1.0:
+            env[i].pay = -2.0 - env[i].pay
+        if env[i].pbx > 1.0:
+            env[i].pbx = 2.0 - env[i].pbx
+            env[i].phi = 3.14159265 - env[i].phi
+        if env[i].pbx < -1.0:
+            env[i].pbx = -2.0 - env[i].pbx
+            env[i].phi = 3.14159265 - env[i].phi
+        if env[i].pby > 1.0:
+            env[i].pby = 2.0 - env[i].pby
+            env[i].phi = 0.0 - env[i].phi
+        if env[i].pby < -1.0:
+            env[i].pby = -2.0 - env[i].pby
+            env[i].phi = 0.0 - env[i].phi
 
-    dlt[i * 2 + 0] = (env[i].pbx - env[i].pax) - env[i].rx
-    dlt[i * 2 + 1] = (env[i].pby - env[i].pay) - env[i].ry
+        dlt[i * 2 + 0] = (env[i].pbx - env[i].pax) - env[i].rx
+        dlt[i * 2 + 1] = (env[i].pby - env[i].pay) - env[i].ry
+        s = s + 1
 
 
-PARAMS = ["env", "obs", "dlt", "noise", "act", "n", "t", "theta"]
+PARAMS = ["env", "obs", "dlt", "noise", "act", "n", "t0", "k", "theta"]
 
 
 def make_arena(n, T, seed=0):
@@ -143,7 +141,8 @@ def make_arena(n, T, seed=0):
     a.buf("noise", "f32", T * n * 2)
     a.buf("act", "i32", T * n)
     a.scalar("n", "i32", n)
-    a.scalar("t", "i32", 0)
+    a.scalar("t0", "i32", 0)
+    a.scalar("k", "i32", 1)
     a.scalar("theta", "f32", 0.7)
     arena = a.build(PARAMS)
     rng = np.random.default_rng(seed)
@@ -205,50 +204,69 @@ def reference(n, T, noise, acts, theta=0.7, seed=0):
     return np.stack(obs_all, 1), np.stack(dlt_all, 1), pA, pB, phi, psi, cd
 
 
-def check(n=64, T=50, seed=0, backend="cpu"):
+def _fields(arena):
+    def at(name):
+        return np.frombuffer(arena, dtype=np.int32, count=1, offset=PARAMS.index(name) * 4)
+    def atf(name):
+        return np.frombuffer(arena, dtype=np.float32, count=1, offset=PARAMS.index(name) * 4)
+    return at, atf
+
+
+def check(n=64, T=50, seed=0, backend="cpu", batch=None):
+    batch = batch or T
     a, arena = make_arena(n, T, seed)
     init_state(a, arena, n, seed)
     blob, names = hypha_py.compile_source(open(__file__, encoding="utf-8").read())
     rt = Runtime(backend=backend, lanes=n)
     mod = rt.load(blob)
     idx = names.index("arena_step")
+    at, atf = _fields(arena)
+    at("t0")[:] = 0
+    at("k")[:] = batch
 
     noise = a.view("noise", arena).reshape(T, n, 2).copy()
     acts = a.view("act", arena).reshape(T, n).copy()
-    tfield = np.frombuffer(arena, dtype=np.int32, count=1, offset=PARAMS.index("t") * 4)
 
     traps_total = 0
-    for t in range(T):
-        tfield[:] = t
+    done = 0
+    while done < T:
+        at("t0")[:] = done
         traps, _, _ = rt.run(mod, arena, idx)
         traps_total += traps
+        done += batch
     obs_k = a.view("obs", arena).reshape(n, 7).copy()
     dlt_k = a.view("dlt", arena).reshape(n, 2).copy()
 
     obs_r, dlt_r, pA, pB, phi, psi, cd = reference(n, T, noise, acts, seed=seed)
     obs_r_last, dlt_r_last = obs_r[:, -1], dlt_r[:, -1]
-    print("check    : traps %d, obs max diff %.3e, delta max diff %.3e"
-          % (traps_total, float(np.abs(obs_k - obs_r_last).max()), float(np.abs(dlt_k - dlt_r_last).max())))
-    return float(np.abs(obs_k - obs_r_last).max()) < 1e-6
+    d_obs = float(np.abs(obs_k - obs_r_last).max())
+    d_dlt = float(np.abs(dlt_k - dlt_r_last).max())
+    print("check    : %s batch=%d, traps %d, obs max diff %.3e, delta max diff %.3e"
+          % (backend, batch, traps_total, d_obs, d_dlt))
+    return d_obs < 1e-6
 
 
-def bench(n=8192, steps=400, backend="cuda"):
+def bench(n=8192, steps=400, backend="cuda", batch=1):
     a, arena = make_arena(n, steps + 1)
     init_state(a, arena, n)
     blob, names = hypha_py.compile_source(open(__file__, encoding="utf-8").read())
     rt = Runtime(backend=backend, lanes=n)
     mod = rt.load(blob)
     idx = names.index("arena_step")
+    at, atf = _fields(arena)
     t0 = time.perf_counter()
-    for t in range(steps):
+    done = 0
+    while done < steps:
+        at("t0")[:] = done
+        at("k")[:] = batch
         rt.run(mod, arena, idx)
+        done += batch
     dt = time.perf_counter() - t0
-    print("bench    : %s, %d lanes x %d steps in %.2f s -> %.1f M lane-steps/s"
-          % (backend, n, steps, dt, n * steps / dt / 1e6))
+    print("bench    : %s batch=%d, %d lanes x %d steps in %.2f s -> %.1f M lane-steps/s"
+          % (backend, batch, n, steps, dt, n * steps / dt / 1e6))
 
 
-def bench_resident(n=8192, steps=400):
-    """Same run, but the arena stays in device memory (no per-step copy)."""
+def bench_resident(n=8192, steps=400, batch=1):
     import torch
     a, arena = make_arena(n, steps + 1)
     init_state(a, arena, n)
@@ -256,21 +274,24 @@ def bench_resident(n=8192, steps=400):
     rt = Runtime(backend="cuda", lanes=n, shared=True)
     mod = rt.load(blob)
     idx = names.index("arena_step")
-
     dev = torch.zeros(len(arena), dtype=torch.uint8, device="cuda")
     dev.copy_(torch.from_numpy(np.frombuffer(bytes(arena), dtype=np.uint8)))
-    t_off = PARAMS.index("t") * 4
-    t_val = torch.zeros(1, dtype=torch.int32, device="cuda")
-
+    t_off = PARAMS.index("t0") * 4
+    k_off = PARAMS.index("k") * 4
+    scal = torch.zeros(2, dtype=torch.int32, device="cuda")
     rt.run_resident(mod, dev.data_ptr(), dev.numel(), 1, [(idx, 1)])
     t0 = time.perf_counter()
-    for t in range(steps):
-        t_val[0] = t
-        dev[t_off:t_off + 4] = t_val.view(torch.uint8)
+    done = 0
+    while done < steps:
+        scal[0] = done
+        scal[1] = batch
+        dev[t_off:t_off + 4] = scal[0:1].view(torch.uint8)
+        dev[k_off:k_off + 4] = scal[1:2].view(torch.uint8)
         rt.run_resident(mod, dev.data_ptr(), dev.numel(), 1, [(idx, 1)])
+        done += batch
     dt = time.perf_counter() - t0
-    print("resident : cuda, %d lanes x %d steps in %.2f s -> %.1f M lane-steps/s"
-          % (n, steps, dt, n * steps / dt / 1e6))
+    print("resident : cuda batch=%d, %d lanes x %d steps in %.2f s -> %.1f M lane-steps/s"
+          % (batch, n, steps, dt, n * steps / dt / 1e6))
 
 
 def main():
@@ -281,14 +302,15 @@ def main():
     ap.add_argument("--steps", type=int, default=400)
     ap.add_argument("--backend", default="cpu")
     ap.add_argument("--resident", action="store_true")
+    ap.add_argument("--batch", type=int, default=1)
     args = ap.parse_args()
     ok = True
     if args.check or not args.bench:
-        ok = check(backend=args.backend) and ok
+        ok = check(backend=args.backend, batch=args.batch) and ok
     if args.bench:
-        bench(args.envs, args.steps, "cuda")
+        bench(args.envs, args.steps, "cuda", args.batch)
     if args.resident:
-        bench_resident(args.envs, args.steps)
+        bench_resident(args.envs, args.steps, args.batch)
     return 0 if ok else 1
 
 
