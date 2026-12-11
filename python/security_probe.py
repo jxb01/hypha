@@ -27,6 +27,14 @@ def kernel_src(body, params="a: buf(f32), out: buf(f32), n: i32"):
     return "@kernel\ndef f(%s):\n    i = lane_id()\n    if i >= n:\n        return\n%s" % (params, body)
 
 
+def backend_available(backend):
+    try:
+        Runtime(backend=backend, lanes=8)
+        return True
+    except Exception:
+        return False
+
+
 def run_kernel(name, src, n=64, step_limit=10_000_000, backend="cpu"):
     try:
         blob, names = hypha_py.compile_source(src)
@@ -112,10 +120,10 @@ def main():
 
     # --- the same OOB kernel on the other backends ---
     for backend in ("cuda", "vulkan"):
-        try:
-            run_kernel("OOB read (%s)" % backend, kernel_src("    out[i] = a[i + 1000000]\n"), backend=backend)
-        except Exception as e:
-            record("OOB read (%s)" % backend, "unavailable", str(e)[:60])
+        if not backend_available(backend):
+            record("OOB read (%s)" % backend, "skipped", "backend not present", ok=True)
+            continue
+        run_kernel("OOB read (%s)" % backend, kernel_src("    out[i] = a[i + 1000000]\n"), backend=backend)
 
     print()
     bad = [r for r in results if not r[3]]

@@ -423,6 +423,20 @@ examples/             runnable .hy programs
 
 ---
 
+## Security posture
+
+A kernel can only touch the arena the host hands it. There is no allocation, no file or
+network access, no pointer arithmetic, no self-modifying code, no recursion (`CALL` no longer
+exists), and no persistence: the module lives in VRAM only while it is loaded. Bounds and a
+watchdog are enforced on every backend.
+
+14 adversarial cases (out-of-bounds read/write, wild registers, infinite loops, hand-built
+bytecode that skips the front end, cross-lane abuse) stop on CPU, CUDA and Vulkan:
+`N cases, 0 did NOT stop the attack`. See [docs/SECURITY.md](docs/SECURITY.md).
+
+The sandbox prevents memory unsafety and runaway execution, not resource abuse by the host;
+that boundary is stated explicitly there.
+
 ## Status
 
 **84 tests**, three backends, six hardware implementations (CPU / NVIDIA CUDA / NVIDIA Vulkan /

@@ -22,6 +22,8 @@ DLL_CANDIDATES = [
     ROOT / "target" / "debug" / "libhypha.so",
 ]
 
+UNTRUSTED_STEP_LIMIT = 1_000_000
+
 BACKENDS = {"cpu": 0, "cuda": 1, "vulkan": 2, "cuda-shared": 3}
 
 
@@ -79,9 +81,16 @@ def _load_lib():
 
 
 class Runtime:
-    def __init__(self, backend="cpu", lanes=1, group_size=256, step_limit=10_000_000, arena_bytes=0, shared=False):
+    def __init__(self, backend="cpu", lanes=1, group_size=256, step_limit=10_000_000, arena_bytes=0, shared=False, untrusted=False):
         if shared and backend == "cuda":
             backend = "cuda-shared"
+        if untrusted:
+            # Untrusted profile: a much smaller watchdog budget. The sandbox
+            # still bounds memory, this bounds how long one dispatch may run.
+            step_limit = min(step_limit, UNTRUSTED_STEP_LIMIT)
+            self.untrusted = True
+        else:
+            self.untrusted = False
         self.lib = _load_lib()
         self.lanes = lanes
         self.cfg = HyConfig(
@@ -176,6 +185,14 @@ class Runtime:
         out = (res.contents.traps, res.contents.total_instrs, res.contents.log_len)
         self.lib.hy_result_free(res)
         return out
+
+    def clear_arena(self, arena):
+        """Wipe the arena. Do this before running a new module over state that
+        an untrusted module may have written."""
+        if isinstance(arena, np.ndarray):
+            arena[...] = 0
+        else:
+            arena[:] = bytes(len(arena))
 
     def unload(self, mod):
         self.lib.hy_unload(mod)

@@ -22,6 +22,13 @@ jobs:
         run: cargo build --workspace --all-targets
       - name: test
         run: cargo test --workspace
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: python deps
+        run: python -m pip install numpy
+      - name: adversarial probe
+        run: python python/security_probe.py
       - name: fmt
         run: cargo fmt --all -- --check
         continue-on-error: true

@@ -402,6 +402,16 @@ examples/             可运行的 .hy 程序
 
 ---
 
+## 安全边界
+
+内核只能碰宿主交给它的 arena：没有内存分配、没有文件/网络、没有指针算术、没有自修改代码、
+没有递归（`CALL` 已不存在）、也没有持久化（模块只在被 load 期间存在于显存）。三个后端都强制边界检查与看门狗。
+
+14 个对抗用例（越界读写、野生寄存器、死循环、绕过前端手搓字节码、跨 lane 滥用）在 CPU / CUDA / Vulkan 上全部止步：
+`N cases, 0 did NOT stop the attack`。详见 [docs/SECURITY.md](docs/SECURITY.md)。
+
+沙箱防的是内存不安全与失控执行，不防宿主自己的资源滥用——这条边界在文档里明说。
+
 ## 状态
 
 **84 项测试**，三个后端、六种硬件实现（CPU / NVIDIA CUDA / NVIDIA Vulkan / Intel Vulkan / llvmpipe / Adreno）。
