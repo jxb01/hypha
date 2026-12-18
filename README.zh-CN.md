@@ -400,6 +400,7 @@ examples/             可运行的 .hy 程序
 | [docs/EMBEDDING.md](docs/EMBEDDING.md) | C ABI 与 Python 嵌入示例 |
 | [docs/WM_ARENA.md](docs/WM_ARENA.md) | 一次真实移植：相对 NumPy 220×，以及两个关键杠杆 |
 | [web/README.md](web/README.md) | WebGPU 演示：T0 解释器跑进浏览器，渲染读同一个 arena，内核热替换 |
+| [hypha-model](https://github.com/jxb01/hypha-model) | 独立仓库：HTML 风格的模型写法（`<h-model>` → 烘焙 → 自动优化 → WebGPU） |
 
 ---
 
