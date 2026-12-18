@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hypha · WebGPU</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0e14; color: #e6eaf2;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+  .wrap { display: flex; flex-direction: column; align-items: center; padding: 18px 16px 26px; gap: 14px; }
+  header { width: min(960px, 96vw); display: flex; align-items: baseline; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: 0.5px; }
+  h1 span { color: #4d6bfe; }
+  .sub { color: #8a94a6; font-size: 13px; }
+  canvas { width: min(960px, 96vw); height: auto; aspect-ratio: 16 / 9; border-radius: 12px;
+    border: 1px solid #1e2738; background: #05070c; display: block; }
+  .bar { width: min(960px, 96vw); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { background: #121826; color: #dbe4f5; border: 1px solid #23304a; border-radius: 10px;
+    padding: 9px 16px; font-size: 14px; cursor: pointer; font-family: inherit; }
+  button:hover { border-color: #4d6bfe; color: #fff; }
+  button.on { border-color: #4d6bfe; background: #1a2440; color: #fff; }
+  .stat { font-size: 13px; color: #8a94a6; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .stat b { color: #5be49b; font-weight: 600; }
+  #log { width: min(960px, 96vw); font-size: 12px; color: #6f7b90; white-space: pre-wrap;
+    font-family: Consolas, monospace; }
+  .err { color: #ffb86b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hypha <span>·</span> WebGPU</h1>
+    <div class="sub">同一个 arena：Hypha 字节码写，WebGPU 渲染读 · 换内核 = 换字节码</div>
+  </header>
+  <canvas id="c" width="960" height="540"></canvas>
+  <div class="bar">
+    <button data-k="gravity">重力</button>
+    <button data-k="swirl">旋涡</button>
+    <button data-k="repel">排斥</button>
+    <span class="stat">内核 <b id="kname">-</b> · <b id="fps">-</b> fps · 换核 <b id="swap">-</b> ms</span>
+  </div>
+  <div id="log">booting...</div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
